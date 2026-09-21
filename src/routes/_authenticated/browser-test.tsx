@@ -23,7 +23,7 @@ export const Route = createFileRoute("/_authenticated/browser-test")({
       { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
-  component: BrowserTestPage;
+  component: BrowserTestPage,
 });
 
 type Outcome = {
