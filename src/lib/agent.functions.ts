@@ -303,6 +303,44 @@ export const executeStep = createServerFn({ method: "POST" })
       .map((p: { title: string; result: string | null }) => `- ${p.title}: ${p.result}`)
       .join("\n");
 
+    // Browser steps run the vision loop against the paired Chrome extension.
+    if (step.tool === "browser") {
+      const loop = await runVisionLoop({
+        supabase,
+        userId,
+        callGateway,
+        model: ctx.model,
+        brand: ctx.brand,
+        goal: `Overall task: ${task?.prompt ?? ""}\nThis step: ${step.title}. ${step.detail ?? ""}\n\nResults so far:\n${history || "none"}`,
+        taskId: step.task_id,
+        stepId: step.id,
+        maxSteps: ctx.maxSteps,
+        autoApprove: ctx.autoApprove,
+      });
+
+      if (loop.status !== "awaiting_approval") {
+        await supabase
+          .from("task_steps")
+          .update({
+            status: loop.status,
+            result: loop.transcript,
+            logs: "tool: browser",
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", step.id);
+      }
+
+      await supabase.from("agent_logs").insert({
+        user_id: userId,
+        task_id: step.task_id,
+        level: loop.status === "failed" ? "warn" : "info",
+        message: `Browser step "${step.title}" → ${loop.status}`,
+      });
+
+      return { status: loop.status, result: loop.transcript };
+    }
+
+
     let output: string;
     try {
       output = await callGateway({
