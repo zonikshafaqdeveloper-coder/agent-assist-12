@@ -1,0 +1,402 @@
+import { createServerFn } from "@tanstack/react-start";
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+
+const GATEWAY = "https://ai.gateway.lovable.dev/v1/responses";
+
+type JsonSchema = Record<string, unknown>;
+
+/**
+ * Calls the Lovable AI Gateway Responses API. Always streaming (reasoning runs
+ * can take minutes); the stream is consumed here and the final text returned.
+ */
+async function callGateway(options: {
+  model: string;
+  system: string;
+  input: string;
+  schema?: { name: string; schema: JsonSchema };
+}): Promise<string> {
+  const key = process.env["LOVABLE_API_KEY"];
+  if (!key) throw new Error("AI is not configured for this project yet.");
+
+  const body: Record<string, unknown> = {
+    model: options.model,
+    instructions: options.system,
+    input: options.input,
+    stream: true,
+    store: false,
+    reasoning: { effort: "low", summary: "auto" },
+    include: ["reasoning.encrypted_content"],
+  };
+  if (options.schema) {
+    body["text"] = {
+      format: {
+        type: "json_schema",
+        name: options.schema.name,
+        strict: true,
+        schema: options.schema.schema,
+      },
+    };
+  }
+
+  const res = await fetch(GATEWAY, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Lovable-API-Key": key,
+      "X-Lovable-AIG-SDK": "fetch",
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    const detail = await res.text();
+    if (res.status === 402) {
+      throw new Error("AI credits are exhausted. Top up to keep the agent running.");
+    }
+    if (res.status === 429) {
+      throw new Error("The AI service is busy right now. Try again in a moment.");
+    }
+    throw new Error(`AI request failed (${res.status}): ${detail.slice(0, 300)}`);
+  }
+  if (!res.body) throw new Error("AI request returned no data.");
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let text = "";
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) continue;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      try {
+        const event = JSON.parse(payload) as {
+          type?: string;
+          delta?: string;
+          response?: { output_text?: string };
+        };
+        if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
+          text += event.delta;
+        } else if (event.type === "response.completed" && !text) {
+          text = event.response?.output_text ?? "";
+        }
+      } catch {
+        // ignore keep-alive / non-JSON frames
+      }
+    }
+  }
+
+  return text.trim();
+}
+
+const PLAN_SCHEMA: JsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["title", "summary", "steps"],
+  properties: {
+    title: { type: "string" },
+    summary: { type: "string" },
+    steps: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["title", "detail", "tool", "needs_approval"],
+        properties: {
+          title: { type: "string" },
+          detail: { type: "string" },
+          tool: {
+            type: "string",
+            enum: [
+              "reasoning",
+              "write_content",
+              "generate_image",
+              "browser",
+              "instagram",
+              "gmail",
+              "google_maps",
+              "storage",
+            ],
+          },
+          needs_approval: { type: "boolean" },
+        },
+      },
+    },
+  },
+};
+
+const CAPABILITIES = `Capabilities available RIGHT NOW: reasoning, write_content (captions, hashtags, emails, research write-ups, plans).
+Capabilities NOT connected yet (mark the step with the matching tool, it will report as blocked): generate_image, browser, instagram, gmail, google_maps, storage.
+Any step that publishes, sends, or emails anything MUST have needs_approval = true.`;
+
+async function loadContext(
+  supabase: { from: (t: string) => any },
+  userId: string,
+): Promise<{ model: string; autoApprove: boolean; killSwitch: boolean; brand: string }> {
+  const [{ data: settings }, { data: brand }] = await Promise.all([
+    supabase.from("agent_settings").select("*").eq("user_id", userId).maybeSingle(),
+    supabase.from("brand_profiles").select("*").eq("user_id", userId).maybeSingle(),
+  ]);
+
+  const brandText = brand
+    ? `Business: ${brand.business_name ?? "not set"}. Niche: ${brand.niche ?? "not set"}. Tone: ${
+        brand.tone ?? "friendly"
+      }. Language: ${brand.language ?? "English"}. Default hashtags: ${brand.default_hashtags ?? "none"}.`
+    : "No brand profile set yet.";
+
+  return {
+    model: settings?.model ?? "openai/gpt-6-astra",
+    autoApprove: Boolean(settings?.auto_approve),
+    killSwitch: Boolean(settings?.kill_switch),
+    brand: brandText,
+  };
+}
+
+export const createTaskWithPlan = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: { prompt: string }) => {
+    const prompt = input?.prompt?.trim();
+    if (!prompt) throw new Error("Describe the task first.");
+    return { prompt: prompt.slice(0, 4000) };
+  })
+  .handler(async ({ data, context }) => {
+    const { supabase, userId } = context;
+    const ctx = await loadContext(supabase, userId);
+    if (ctx.killSwitch) throw new Error("The kill switch is on. Turn it off in Settings to run tasks.");
+
+    const raw = await callGateway({
+      model: ctx.model,
+      system: `You are AutoPilot Agent, a personal AI operator. Turn the user's plain-language task into a concrete, ordered plan of 2-7 steps. Keep every step a single concrete action with a short title and one-sentence detail. ${CAPABILITIES} Brand context: ${ctx.brand}`,
+      input: data.prompt,
+      schema: { name: "task_plan", schema: PLAN_SCHEMA },
+    });
+
+    let plan: {
+      title: string;
+      summary: string;
+      steps: Array<{ title: string; detail: string; tool: string; needs_approval: boolean }>;
+    };
+    try {
+      plan = JSON.parse(raw);
+    } catch {
+      throw new Error("The agent could not build a plan for that. Try rephrasing the task.");
+    }
+
+    const { data: task, error } = await supabase
+      .from("tasks")
+      .insert({
+        user_id: userId,
+        title: plan.title.slice(0, 160),
+        prompt: data.prompt,
+        summary: plan.summary,
+        status: "planned",
+      })
+      .select("id")
+      .single();
+    if (error) throw new Error(error.message);
+
+    const steps = plan.steps.slice(0, 12).map((step, index) => ({
+      task_id: task.id,
+      user_id: userId,
+      step_index: index,
+      title: step.title.slice(0, 200),
+      detail: step.detail,
+      tool: step.tool,
+      needs_approval: step.needs_approval,
+      status: "pending",
+    }));
+    if (steps.length) {
+      const { error: stepError } = await supabase.from("task_steps").insert(steps);
+      if (stepError) throw new Error(stepError.message);
+    }
+
+    await supabase.from("agent_logs").insert({
+      user_id: userId,
+      task_id: task.id,
+      message: `Planned ${steps.length} steps for "${plan.title}"`,
+    });
+
+    return { taskId: task.id as string };
+  });
+
+const BLOCKED: Record<string, string> = {
+  generate_image: "Image generation is not connected yet (phase 3).",
+  instagram: "Instagram publishing is not connected yet (phase 3).",
+  gmail: "Gmail is not connected yet (phase 4).",
+  google_maps: "The lead finder is not connected yet (phase 5).",
+  storage: "Media storage is not connected yet (phase 3).",
+  browser: "The Chrome extension is not paired yet (phase 2).",
+};
+
+export const executeStep = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: { stepId: string }) => {
+    if (!input?.stepId) throw new Error("Missing step.");
+    return { stepId: input.stepId };
+  })
+  .handler(async ({ data, context }) => {
+    const { supabase, userId } = context;
+    const ctx = await loadContext(supabase, userId);
+    if (ctx.killSwitch) throw new Error("The kill switch is on. Turn it off in Settings to run tasks.");
+
+    const { data: step, error } = await supabase
+      .from("task_steps")
+      .select("*")
+      .eq("id", data.stepId)
+      .single();
+    if (error || !step) throw new Error("Step not found.");
+
+    const { data: task } = await supabase.from("tasks").select("*").eq("id", step.task_id).single();
+    if (task?.status === "paused" || task?.status === "stopped") {
+      return { status: step.status as string, result: step.result as string | null };
+    }
+
+    await supabase
+      .from("task_steps")
+      .update({ status: "running", updated_at: new Date().toISOString() })
+      .eq("id", step.id);
+    await supabase.from("tasks").update({ status: "running" }).eq("id", step.task_id);
+
+    const blockedReason = BLOCKED[step.tool as string];
+    if (blockedReason) {
+      await supabase
+        .from("task_steps")
+        .update({
+          status: "blocked",
+          result: blockedReason,
+          logs: `tool: ${step.tool} — not available yet`,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", step.id);
+      await supabase.from("agent_logs").insert({
+        user_id: userId,
+        task_id: step.task_id,
+        level: "warn",
+        message: `Step "${step.title}" blocked: ${blockedReason}`,
+      });
+      return { status: "blocked", result: blockedReason };
+    }
+
+    const { data: prior } = await supabase
+      .from("task_steps")
+      .select("title,result")
+      .eq("task_id", step.task_id)
+      .lt("step_index", step.step_index)
+      .order("step_index");
+
+    const history = (prior ?? [])
+      .filter((p: { result: string | null }) => p.result)
+      .map((p: { title: string; result: string | null }) => `- ${p.title}: ${p.result}`)
+      .join("\n");
+
+    let output: string;
+    try {
+      output = await callGateway({
+        model: ctx.model,
+        system: `You are AutoPilot Agent executing ONE step of a task. Produce the finished deliverable for this step only — real, usable content, no placeholders and no meta commentary. Keep it tight and formatted for reading in a panel. Brand context: ${ctx.brand}`,
+        input: `Overall task: ${task?.prompt ?? ""}\n\nStep: ${step.title}\nDetail: ${step.detail ?? ""}\n\nResults so far:\n${history || "none"}`,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unknown error";
+      await supabase
+        .from("task_steps")
+        .update({ status: "failed", logs: message, updated_at: new Date().toISOString() })
+        .eq("id", step.id);
+      await supabase.from("agent_logs").insert({
+        user_id: userId,
+        task_id: step.task_id,
+        level: "error",
+        message: `Step "${step.title}" failed: ${message}`,
+      });
+      throw err;
+    }
+
+    const needsApproval = Boolean(step.needs_approval) && !ctx.autoApprove;
+    await supabase
+      .from("task_steps")
+      .update({
+        status: needsApproval ? "awaiting_approval" : "done",
+        result: output,
+        preview: needsApproval ? output : null,
+        logs: `tool: ${step.tool}`,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", step.id);
+
+    await supabase.from("agent_logs").insert({
+      user_id: userId,
+      task_id: step.task_id,
+      message: needsApproval
+        ? `Step "${step.title}" is waiting for your approval`
+        : `Step "${step.title}" completed`,
+    });
+
+    return { status: needsApproval ? "awaiting_approval" : "done", result: output };
+  });
+
+export const resolveApproval = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: { stepId: string; approve: boolean; editedPreview?: string }) => {
+    if (!input?.stepId) throw new Error("Missing step.");
+    return {
+      stepId: input.stepId,
+      approve: Boolean(input.approve),
+      editedPreview: input.editedPreview ?? null,
+    };
+  })
+  .handler(async ({ data, context }) => {
+    const { supabase, userId } = context;
+    const update: {
+      status: string;
+      preview: string | null;
+      result?: string | null;
+      updated_at: string;
+    } = data.approve
+      ? {
+          status: "done",
+          preview: null,
+          updated_at: new Date().toISOString(),
+          ...(data.editedPreview ? { result: data.editedPreview } : {}),
+        }
+      : { status: "pending", preview: null, result: null, updated_at: new Date().toISOString() };
+
+    const { error } = await supabase
+      .from("task_steps")
+      .update(update)
+      .eq("id", data.stepId)
+      .eq("user_id", userId);
+    if (error) throw new Error(error.message);
+    return { ok: true };
+  });
+
+export const updateStepPlan = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: { stepId: string; title: string; detail: string }) => {
+    if (!input?.stepId) throw new Error("Missing step.");
+    if (!input.title?.trim()) throw new Error("A step needs a title.");
+    return { stepId: input.stepId, title: input.title.trim(), detail: input.detail ?? "" };
+  })
+  .handler(async ({ data, context }) => {
+    const { supabase, userId } = context;
+    const { error } = await supabase
+      .from("task_steps")
+      .update({
+        title: data.title,
+        detail: data.detail,
+        status: "pending",
+        result: null,
+        preview: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", data.stepId)
+      .eq("user_id", userId);
+    if (error) throw new Error(error.message);
+    return { ok: true };
+  });
