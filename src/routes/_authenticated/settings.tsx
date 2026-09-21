@@ -198,17 +198,48 @@ function SettingsPage() {
                 />
               </div>
               <div className="space-y-2">
+                <Label htmlFor="steps">Max browser steps per task</Label>
+                <Input
+                  id="steps"
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={agent.max_steps}
+                  onChange={(e) => setAgent({ ...agent, max_steps: Number(e.target.value) })}
+                />
+              </div>
+              <div className="space-y-2 sm:col-span-2">
                 <Label htmlFor="domains">Allowed sites</Label>
                 <Input
                   id="domains"
                   value={agent.domains}
                   onChange={(e) => setAgent({ ...agent, domains: e.target.value })}
-                  placeholder="instagram.com, mail.google.com"
+                  placeholder="instagram.com, mail.google.com, google.com/maps"
                 />
+                <p className="text-xs text-muted-foreground">
+                  The agent refuses to touch anything else. Banking, payment and password pages can
+                  never be added.
+                </p>
               </div>
+            </div>
+
+            <div className="flex items-start justify-between gap-4 rounded-xl border border-border p-4">
+              <div>
+                <p className="text-sm font-medium">Allow clipboard</p>
+                <p className="text-xs text-muted-foreground">
+                  Lets the agent copy and paste through your clipboard. Off by default.
+                </p>
+              </div>
+              <Switch
+                checked={agent.allow_clipboard}
+                onCheckedChange={(v) => setAgent({ ...agent, allow_clipboard: v })}
+              />
             </div>
           </div>
         </section>
+
+        <ExtensionCard />
+
 
         <section className="rounded-2xl border border-border bg-card p-5">
           <h2 className="font-medium">Brand profile</h2>
