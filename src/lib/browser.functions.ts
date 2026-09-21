@@ -142,7 +142,11 @@ async function dispatch(
       .eq("id", command.id)
       .single();
     if (row && ["done", "failed", "cancelled"].includes(row.status)) {
-      return { status: row.status, result: row.result, error: row.error ?? null };
+      const result =
+        row.result && typeof row.result === "object" && !Array.isArray(row.result)
+          ? (row.result as Record<string, unknown>)
+          : {};
+      return { status: row.status, result, error: row.error ?? null };
     }
     if (Date.now() > deadline) {
       await supabase
@@ -153,7 +157,7 @@ async function dispatch(
           finished_at: new Date().toISOString(),
         })
         .eq("id", command.id);
-      return { status: "failed", result: null, error: "The browser did not answer in time." };
+      return { status: "failed", result: {}, error: "The browser did not answer in time." };
     }
   }
 }
