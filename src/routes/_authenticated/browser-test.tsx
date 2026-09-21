@@ -45,14 +45,19 @@ function BrowserTestPage() {
       return run({ data: { action: vars.action, ...(vars.params ? { params: vars.params } : {}) } });
     },
     onSuccess: (res, vars) => {
-      const result = (res.result ?? {}) as Record<string, unknown>;
-      const screenshot = typeof result["screenshot_data_url"] === "string" ? result["screenshot_data_url"] : null;
-      const { screenshot_data_url: _drop, ...rest } = result;
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = JSON.parse(res.resultJson) as Record<string, unknown>;
+      } catch {
+        parsed = {};
+      }
+      const shot = parsed["screenshot_data_url"];
+      const { screenshot_data_url: _drop, ...rest } = parsed;
       setOutcome({
         label: vars.label,
         status: res.status,
         error: res.error,
-        screenshot,
+        screenshot: typeof shot === "string" ? shot : null,
         detail: JSON.stringify(rest, null, 2).slice(0, 4000),
       });
       if (res.error) toast.error(res.error);

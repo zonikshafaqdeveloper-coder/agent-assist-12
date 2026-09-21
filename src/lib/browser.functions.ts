@@ -184,7 +184,13 @@ export const runBrowserCommand = createServerFn({ method: "POST" })
     if (!device) throw new Error("No paired browser yet. Pair the Chrome extension first.");
     if (!isOnline(device.last_seen)) throw new Error("Your browser extension is offline.");
 
-    return dispatch(supabase, userId, device.id, data.action, data.params);
+    const outcome = await dispatch(supabase, userId, device.id, data.action, data.params);
+    // The result shape varies per action, so it travels as JSON text.
+    return {
+      status: outcome.status,
+      error: outcome.error,
+      resultJson: JSON.stringify(outcome.result ?? {}),
+    };
   });
 
 /* ------------------------------------------------------------------ */
