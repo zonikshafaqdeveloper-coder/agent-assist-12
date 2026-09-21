@@ -51,28 +51,34 @@ export type Database = {
       }
       agent_settings: {
         Row: {
+          allow_clipboard: boolean
           auto_approve: boolean
           daily_email_limit: number
           domain_whitelist: string[]
           kill_switch: boolean
+          max_steps: number
           model: string
           updated_at: string
           user_id: string
         }
         Insert: {
+          allow_clipboard?: boolean
           auto_approve?: boolean
           daily_email_limit?: number
           domain_whitelist?: string[]
           kill_switch?: boolean
+          max_steps?: number
           model?: string
           updated_at?: string
           user_id: string
         }
         Update: {
+          allow_clipboard?: boolean
           auto_approve?: boolean
           daily_email_limit?: number
           domain_whitelist?: string[]
           kill_switch?: boolean
+          max_steps?: number
           model?: string
           updated_at?: string
           user_id?: string
@@ -108,6 +114,171 @@ export type Database = {
           user_id?: string
         }
         Relationships: []
+      }
+      browser_commands: {
+        Row: {
+          action: string
+          created_at: string
+          device_id: string
+          error: string | null
+          finished_at: string | null
+          id: string
+          params: Json
+          result: Json | null
+          status: string
+          step_id: string | null
+          task_id: string | null
+          user_id: string
+        }
+        Insert: {
+          action: string
+          created_at?: string
+          device_id: string
+          error?: string | null
+          finished_at?: string | null
+          id?: string
+          params?: Json
+          result?: Json | null
+          status?: string
+          step_id?: string | null
+          task_id?: string | null
+          user_id: string
+        }
+        Update: {
+          action?: string
+          created_at?: string
+          device_id?: string
+          error?: string | null
+          finished_at?: string | null
+          id?: string
+          params?: Json
+          result?: Json | null
+          status?: string
+          step_id?: string | null
+          task_id?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "browser_commands_device_id_fkey"
+            columns: ["device_id"]
+            isOneToOne: false
+            referencedRelation: "extension_devices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "browser_commands_step_id_fkey"
+            columns: ["step_id"]
+            isOneToOne: false
+            referencedRelation: "task_steps"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "browser_commands_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      extension_devices: {
+        Row: {
+          created_at: string
+          device_name: string
+          id: string
+          last_seen: string
+          status: string
+          token_hash: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          device_name?: string
+          id?: string
+          last_seen?: string
+          status?: string
+          token_hash: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          device_name?: string
+          id?: string
+          last_seen?: string
+          status?: string
+          token_hash?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      extension_pairings: {
+        Row: {
+          code: string
+          created_at: string
+          expires_at: string
+          id: string
+          used_at: string | null
+          user_id: string
+        }
+        Insert: {
+          code: string
+          created_at?: string
+          expires_at: string
+          id?: string
+          used_at?: string | null
+          user_id: string
+        }
+        Update: {
+          code?: string
+          created_at?: string
+          expires_at?: string
+          id?: string
+          used_at?: string | null
+          user_id?: string
+        }
+        Relationships: []
+      }
+      media_assets: {
+        Row: {
+          created_at: string
+          id: string
+          kind: string
+          prompt: string | null
+          source: string | null
+          storage_path: string
+          task_id: string | null
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          kind?: string
+          prompt?: string | null
+          source?: string | null
+          storage_path: string
+          task_id?: string | null
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          kind?: string
+          prompt?: string | null
+          source?: string | null
+          storage_path?: string
+          task_id?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "media_assets_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       profiles: {
         Row: {
