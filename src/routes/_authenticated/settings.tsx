@@ -61,6 +61,8 @@ function SettingsPage() {
     model: "openai/gpt-6-astra",
     auto_approve: false,
     kill_switch: false,
+    allow_clipboard: false,
+    max_steps: 40,
     daily_email_limit: 30,
     domains: "instagram.com, mail.google.com, google.com",
   });
