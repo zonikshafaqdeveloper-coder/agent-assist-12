@@ -115,7 +115,7 @@ async function dispatch(
   action: string,
   params: Record<string, unknown>,
   opts: { taskId?: string | null; stepId?: string | null; timeoutMs?: number } = {},
-): Promise<{ status: string; result: unknown; error: string | null }> {
+): Promise<{ status: string; result: Record<string, unknown>; error: string | null }> {
   const { data: command, error } = await supabase
     .from("browser_commands")
     .insert({
@@ -204,7 +204,7 @@ const NEXT_ACTION_SCHEMA = {
 type GatewayCall = (options: {
   model: string;
   system: string;
-  input: unknown;
+  input: string;
   schema?: { name: string; schema: Record<string, unknown> };
 }) => Promise<string>;
 
