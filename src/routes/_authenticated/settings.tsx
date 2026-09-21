@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ShieldAlert } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { ExtensionCard } from "@/components/ExtensionCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -60,6 +61,8 @@ function SettingsPage() {
     model: "openai/gpt-6-astra",
     auto_approve: false,
     kill_switch: false,
+    allow_clipboard: false,
+    max_steps: 40,
     daily_email_limit: 30,
     domains: "instagram.com, mail.google.com, google.com",
   });
@@ -78,6 +81,8 @@ function SettingsPage() {
         model: data.settings.model,
         auto_approve: data.settings.auto_approve,
         kill_switch: data.settings.kill_switch,
+        allow_clipboard: data.settings.allow_clipboard ?? false,
+        max_steps: data.settings.max_steps ?? 40,
         daily_email_limit: data.settings.daily_email_limit,
         domains: (data.settings.domain_whitelist ?? []).join(", "),
       });
@@ -101,6 +106,8 @@ function SettingsPage() {
         model: agent.model,
         auto_approve: agent.auto_approve,
         kill_switch: agent.kill_switch,
+        allow_clipboard: agent.allow_clipboard,
+        max_steps: Math.min(Math.max(Number(agent.max_steps) || 40, 1), 200),
         daily_email_limit: Number(agent.daily_email_limit) || 30,
         domain_whitelist: agent.domains
           .split(",")
@@ -191,17 +198,48 @@ function SettingsPage() {
                 />
               </div>
               <div className="space-y-2">
+                <Label htmlFor="steps">Max browser steps per task</Label>
+                <Input
+                  id="steps"
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={agent.max_steps}
+                  onChange={(e) => setAgent({ ...agent, max_steps: Number(e.target.value) })}
+                />
+              </div>
+              <div className="space-y-2 sm:col-span-2">
                 <Label htmlFor="domains">Allowed sites</Label>
                 <Input
                   id="domains"
                   value={agent.domains}
                   onChange={(e) => setAgent({ ...agent, domains: e.target.value })}
-                  placeholder="instagram.com, mail.google.com"
+                  placeholder="instagram.com, mail.google.com, google.com/maps"
                 />
+                <p className="text-xs text-muted-foreground">
+                  The agent refuses to touch anything else. Banking, payment and password pages can
+                  never be added.
+                </p>
               </div>
+            </div>
+
+            <div className="flex items-start justify-between gap-4 rounded-xl border border-border p-4">
+              <div>
+                <p className="text-sm font-medium">Allow clipboard</p>
+                <p className="text-xs text-muted-foreground">
+                  Lets the agent copy and paste through your clipboard. Off by default.
+                </p>
+              </div>
+              <Switch
+                checked={agent.allow_clipboard}
+                onCheckedChange={(v) => setAgent({ ...agent, allow_clipboard: v })}
+              />
             </div>
           </div>
         </section>
+
+        <ExtensionCard />
+
 
         <section className="rounded-2xl border border-border bg-card p-5">
           <h2 className="font-medium">Brand profile</h2>

@@ -13,8 +13,13 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedAgentRouteImport } from './routes/_authenticated/agent'
+import { Route as AuthenticatedBrowserTestRouteImport } from './routes/_authenticated/browser-test'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
 import { Route as AuthenticatedTasksRouteImport } from './routes/_authenticated/tasks'
+import { Route as ApiPublicExtensionMediaRouteImport } from './routes/api/public/extension/media'
+import { Route as ApiPublicExtensionPairRouteImport } from './routes/api/public/extension/pair'
+import { Route as ApiPublicExtensionResultRouteImport } from './routes/api/public/extension/result'
+import { Route as ApiPublicExtensionSyncRouteImport } from './routes/api/public/extension/sync'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -35,6 +40,12 @@ const AuthenticatedAgentRoute = AuthenticatedAgentRouteImport.update({
   path: '/agent',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedBrowserTestRoute =
+  AuthenticatedBrowserTestRouteImport.update({
+    id: '/browser-test',
+    path: '/browser-test',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedSettingsRoute = AuthenticatedSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -45,20 +56,51 @@ const AuthenticatedTasksRoute = AuthenticatedTasksRouteImport.update({
   path: '/tasks',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const ApiPublicExtensionMediaRoute = ApiPublicExtensionMediaRouteImport.update({
+  id: '/api/public/extension/media',
+  path: '/api/public/extension/media',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicExtensionPairRoute = ApiPublicExtensionPairRouteImport.update({
+  id: '/api/public/extension/pair',
+  path: '/api/public/extension/pair',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicExtensionResultRoute =
+  ApiPublicExtensionResultRouteImport.update({
+    id: '/api/public/extension/result',
+    path: '/api/public/extension/result',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicExtensionSyncRoute = ApiPublicExtensionSyncRouteImport.update({
+  id: '/api/public/extension/sync',
+  path: '/api/public/extension/sync',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/agent': typeof AuthenticatedAgentRoute
+  '/browser-test': typeof AuthenticatedBrowserTestRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/tasks': typeof AuthenticatedTasksRoute
+  '/api/public/extension/media': typeof ApiPublicExtensionMediaRoute
+  '/api/public/extension/pair': typeof ApiPublicExtensionPairRoute
+  '/api/public/extension/result': typeof ApiPublicExtensionResultRoute
+  '/api/public/extension/sync': typeof ApiPublicExtensionSyncRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/agent': typeof AuthenticatedAgentRoute
+  '/browser-test': typeof AuthenticatedBrowserTestRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/tasks': typeof AuthenticatedTasksRoute
+  '/api/public/extension/media': typeof ApiPublicExtensionMediaRoute
+  '/api/public/extension/pair': typeof ApiPublicExtensionPairRoute
+  '/api/public/extension/result': typeof ApiPublicExtensionResultRoute
+  '/api/public/extension/sync': typeof ApiPublicExtensionSyncRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -66,28 +108,62 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
   '/_authenticated/agent': typeof AuthenticatedAgentRoute
+  '/_authenticated/browser-test': typeof AuthenticatedBrowserTestRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/tasks': typeof AuthenticatedTasksRoute
+  '/api/public/extension/media': typeof ApiPublicExtensionMediaRoute
+  '/api/public/extension/pair': typeof ApiPublicExtensionPairRoute
+  '/api/public/extension/result': typeof ApiPublicExtensionResultRoute
+  '/api/public/extension/sync': typeof ApiPublicExtensionSyncRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/agent' | '/settings' | '/tasks'
+  fullPaths:
+    | '/'
+    | '/auth'
+    | '/agent'
+    | '/browser-test'
+    | '/settings'
+    | '/tasks'
+    | '/api/public/extension/media'
+    | '/api/public/extension/pair'
+    | '/api/public/extension/result'
+    | '/api/public/extension/sync'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/agent' | '/settings' | '/tasks'
+  to:
+    | '/'
+    | '/auth'
+    | '/agent'
+    | '/browser-test'
+    | '/settings'
+    | '/tasks'
+    | '/api/public/extension/media'
+    | '/api/public/extension/pair'
+    | '/api/public/extension/result'
+    | '/api/public/extension/sync'
   id:
     | '__root__'
     | '/'
     | '/_authenticated'
     | '/auth'
     | '/_authenticated/agent'
+    | '/_authenticated/browser-test'
     | '/_authenticated/settings'
     | '/_authenticated/tasks'
+    | '/api/public/extension/media'
+    | '/api/public/extension/pair'
+    | '/api/public/extension/result'
+    | '/api/public/extension/sync'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
+  ApiPublicExtensionMediaRoute: typeof ApiPublicExtensionMediaRoute
+  ApiPublicExtensionPairRoute: typeof ApiPublicExtensionPairRoute
+  ApiPublicExtensionResultRoute: typeof ApiPublicExtensionResultRoute
+  ApiPublicExtensionSyncRoute: typeof ApiPublicExtensionSyncRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -120,6 +196,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAgentRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/browser-test': {
+      id: '/_authenticated/browser-test'
+      path: '/browser-test'
+      fullPath: '/browser-test'
+      preLoaderRoute: typeof AuthenticatedBrowserTestRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/settings': {
       id: '/_authenticated/settings'
       path: '/settings'
@@ -134,17 +217,47 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedTasksRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/api/public/extension/media': {
+      id: '/api/public/extension/media'
+      path: '/api/public/extension/media'
+      fullPath: '/api/public/extension/media'
+      preLoaderRoute: typeof ApiPublicExtensionMediaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/extension/pair': {
+      id: '/api/public/extension/pair'
+      path: '/api/public/extension/pair'
+      fullPath: '/api/public/extension/pair'
+      preLoaderRoute: typeof ApiPublicExtensionPairRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/extension/result': {
+      id: '/api/public/extension/result'
+      path: '/api/public/extension/result'
+      fullPath: '/api/public/extension/result'
+      preLoaderRoute: typeof ApiPublicExtensionResultRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/extension/sync': {
+      id: '/api/public/extension/sync'
+      path: '/api/public/extension/sync'
+      fullPath: '/api/public/extension/sync'
+      preLoaderRoute: typeof ApiPublicExtensionSyncRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAgentRoute: typeof AuthenticatedAgentRoute
+  AuthenticatedBrowserTestRoute: typeof AuthenticatedBrowserTestRoute
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
   AuthenticatedTasksRoute: typeof AuthenticatedTasksRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAgentRoute: AuthenticatedAgentRoute,
+  AuthenticatedBrowserTestRoute: AuthenticatedBrowserTestRoute,
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
   AuthenticatedTasksRoute: AuthenticatedTasksRoute,
 }
@@ -156,6 +269,10 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
+  ApiPublicExtensionMediaRoute: ApiPublicExtensionMediaRoute,
+  ApiPublicExtensionPairRoute: ApiPublicExtensionPairRoute,
+  ApiPublicExtensionResultRoute: ApiPublicExtensionResultRoute,
+  ApiPublicExtensionSyncRoute: ApiPublicExtensionSyncRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

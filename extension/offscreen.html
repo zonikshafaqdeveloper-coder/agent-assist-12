@@ -1,0 +1,15 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>AutoPilot bridge</title>
+  </head>
+  <body>
+    <!--
+      This invisible document keeps the connection to the AutoPilot app alive.
+      MV3 service workers are killed when idle, so the polling loop and the
+      25 second heartbeat live here instead.
+    -->
+    <script src="offscreen.js" type="module"></script>
+  </body>
+</html>

@@ -8,7 +8,7 @@ import {
   ListChecks,
   Mail,
   Menu,
-  Plug,
+  MonitorSmartphone,
   Settings as SettingsIcon,
   Users,
   LogOut,
@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 const NAV = [
   { to: "/agent", label: "Agent Chat", icon: Bot, ready: true },
   { to: "/tasks", label: "Tasks", icon: ListChecks, ready: true },
+  { to: "/browser-test", label: "Test browser", icon: MonitorSmartphone, ready: true },
   { to: "/settings", label: "Settings", icon: SettingsIcon, ready: true },
 ] as const;
 
@@ -27,7 +28,6 @@ const SOON = [
   { label: "Leads", icon: Users },
   { label: "Campaigns", icon: Mail },
   { label: "Calendar", icon: CalendarDays },
-  { label: "Integrations", icon: Plug },
 ] as const;
 
 export function AppShell({ children }: { children: ReactNode }) {

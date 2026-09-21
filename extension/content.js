@@ -1,0 +1,532 @@
+// AutoPilot Browser Bridge — content script.
+// Everything that needs the DOM lives here: page snapshots with numbered refs,
+// human-like clicking and typing, the control banner, and the site adapters.
+
+(() => {
+  if (window.__autopilotContentReady) return;
+  window.__autopilotContentReady = true;
+
+  const MAX_TEXT = 15000;
+  let refs = new Map(); // ref number -> element
+  let adapter = null;
+
+  /* ------------------------------------------------------------ */
+  /* Safety inside the page                                        */
+  /* ------------------------------------------------------------ */
+
+  const isPasswordField = (el) =>
+    el instanceof HTMLInputElement &&
+    (el.type === "password" || /pass(word)?|otp|cvv|card/i.test(`${el.name} ${el.id} ${el.autocomplete}`));
+
+  /** Detects CAPTCHA / login / 2FA / suspicious-activity screens. */
+  function interruptReason() {
+    const text = (document.body?.innerText ?? "").slice(0, 4000).toLowerCase();
+    if (document.querySelector('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], .g-recaptcha, #captcha')) {
+      return "captcha_detected";
+    }
+    if (document.querySelector('input[type="password"]')) return "login_page_detected";
+    if (/two-factor|2-step|verification code|one-time code|otp/.test(text)) return "two_factor_detected";
+    if (/suspicious (login|activity)|unusual activity|we've detected/.test(text)) return "suspicious_activity_detected";
+    return null;
+  }
+
+  /* ------------------------------------------------------------ */
+  /* Banner                                                        */
+  /* ------------------------------------------------------------ */
+
+  function showBanner() {
+    if (document.getElementById("autopilot-banner")) return;
+    const bar = document.createElement("div");
+    bar.id = "autopilot-banner";
+    bar.innerHTML = `
+      <span>🤖 AutoPilot Agent is controlling this tab</span>
+      <span class="ap-spacer"></span>
+      <button class="ap-takeover" type="button">Take over</button>
+      <button class="ap-stop" type="button">STOP</button>`;
+    bar.querySelector(".ap-stop").addEventListener("click", () => {
+      chrome.runtime.sendMessage({ type: "agent-stop" });
+      bar.remove();
+    });
+    bar.querySelector(".ap-takeover").addEventListener("click", () => {
+      chrome.runtime.sendMessage({ type: "agent-takeover" });
+      bar.remove();
+    });
+    (document.body ?? document.documentElement).prepend(bar);
+    document.documentElement.style.scrollPaddingTop = "52px";
+  }
+
+  const hideBanner = () => document.getElementById("autopilot-banner")?.remove();
+
+  /* ------------------------------------------------------------ */
+  /* Snapshot                                                      */
+  /* ------------------------------------------------------------ */
+
+  const INTERACTIVE =
+    'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="textbox"], [role="combobox"], [role="tab"], [contenteditable=""], [contenteditable="true"], [onclick], summary';
+
+  function visible(el) {
+    const style = getComputedStyle(el);
+    if (style.visibility === "hidden" || style.display === "none" || Number(style.opacity) === 0) return false;
+    const box = el.getBoundingClientRect();
+    return box.width > 1 && box.height > 1;
+  }
+
+  function collectRoots(root, out = []) {
+    out.push(root);
+    const walker = root.querySelectorAll?.("*") ?? [];
+    for (const el of walker) {
+      if (el.shadowRoot) collectRoots(el.shadowRoot, out);
+    }
+    // Same-origin iframes only.
+    for (const frame of root.querySelectorAll?.("iframe") ?? []) {
+      try {
+        if (frame.contentDocument) collectRoots(frame.contentDocument, out);
+      } catch {
+        /* cross-origin, skip */
+      }
+    }
+    return out;
+  }
+
+  function label(el) {
+    return (
+      el.getAttribute?.("aria-label") ||
+      el.getAttribute?.("alt") ||
+      el.getAttribute?.("title") ||
+      (el.innerText ?? el.textContent ?? "").trim().slice(0, 120) ||
+      el.getAttribute?.("placeholder") ||
+      el.value ||
+      ""
+    );
+  }
+
+  function snapshot() {
+    refs = new Map();
+    const elements = [];
+    let ref = 1;
+    for (const root of collectRoots(document)) {
+      for (const el of root.querySelectorAll?.(INTERACTIVE) ?? []) {
+        if (!visible(el) || isPasswordField(el)) continue;
+        const box = el.getBoundingClientRect();
+        el.setAttribute("data-agent-ref", String(ref));
+        refs.set(ref, el);
+        elements.push({
+          ref,
+          role: el.getAttribute("role") ?? el.tagName.toLowerCase(),
+          text: label(el),
+          placeholder: el.getAttribute?.("placeholder") ?? null,
+          type: el.getAttribute?.("type") ?? null,
+          box: {
+            x: Math.round(box.x),
+            y: Math.round(box.y),
+            w: Math.round(box.width),
+            h: Math.round(box.height),
+          },
+          in_viewport: box.top >= 0 && box.top < innerHeight && box.left >= 0 && box.left < innerWidth,
+        });
+        ref++;
+        if (ref > 250) break;
+      }
+    }
+    return {
+      url: location.href,
+      title: document.title,
+      interrupt: interruptReason(),
+      elements,
+    };
+  }
+
+  function markRefs() {
+    snapshot();
+    for (const [ref, el] of refs) {
+      const box = el.getBoundingClientRect();
+      const tag = document.createElement("div");
+      tag.className = "autopilot-ref-tag";
+      tag.textContent = String(ref);
+      Object.assign(tag.style, {
+        position: "fixed",
+        left: `${Math.max(0, box.x)}px`,
+        top: `${Math.max(0, box.y)}px`,
+        zIndex: "2147483646",
+        background: "#e5484d",
+        color: "#fff",
+        font: "700 11px/1 system-ui, sans-serif",
+        padding: "2px 4px",
+        borderRadius: "4px",
+        pointerEvents: "none",
+      });
+      document.body.append(tag);
+    }
+    return { marked: refs.size };
+  }
+
+  const unmarkRefs = () => {
+    document.querySelectorAll(".autopilot-ref-tag").forEach((n) => n.remove());
+    return { ok: true };
+  };
+
+  /* ------------------------------------------------------------ */
+  /* Element resolution and acting                                 */
+  /* ------------------------------------------------------------ */
+
+  function byText(text) {
+    if (!refs.size) snapshot();
+    const needle = text.toLowerCase();
+    for (const [, el] of refs) {
+      if (label(el).toLowerCase().includes(needle)) return el;
+    }
+    return null;
+  }
+
+  function resolve(params) {
+    if (params.ref != null) {
+      if (!refs.size) snapshot();
+      const el = refs.get(Number(params.ref)) ?? document.querySelector(`[data-agent-ref="${params.ref}"]`);
+      if (el) return el;
+    }
+    if (params.selector) {
+      const el = document.querySelector(params.selector);
+      if (el) return el;
+    }
+    if (params.text) {
+      const el = byText(params.text);
+      if (el) return el;
+    }
+    if (params.x != null && params.y != null) {
+      const el = document.elementFromPoint(params.x, params.y);
+      if (el) return el;
+    }
+    return null;
+  }
+
+  async function prepare(el) {
+    el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    await new Promise((r) => setTimeout(r, 120));
+    if (!visible(el)) throw new Error("element_not_visible");
+    const box = el.getBoundingClientRect();
+    const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    if (top && top !== el && !el.contains(top) && !top.contains(el)) {
+      throw new Error("element_covered: something is on top of it");
+    }
+  }
+
+  async function click(params) {
+    const el = resolve(params);
+    if (!el) {
+      if (params.x != null && params.y != null) {
+        document.elementFromPoint(params.x, params.y)?.click();
+        return { clicked: "coordinates" };
+      }
+      return { error: "element_not_found" };
+    }
+    if (isPasswordField(el)) return { error: "password_field_refused" };
+    await prepare(el);
+    el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    el.click();
+    return { clicked: label(el).slice(0, 80) || el.tagName };
+  }
+
+  function setNativeValue(el, value) {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(proto.prototype, "value")?.set;
+    setter ? setter.call(el, value) : (el.value = value);
+  }
+
+  async function type(params) {
+    const el = resolve(params);
+    if (!el) return { error: "element_not_found" };
+    if (isPasswordField(el)) return { error: "password_field_refused" };
+    await prepare(el);
+    el.focus();
+
+    const editable = el.isContentEditable;
+    if (params.clear_first) {
+      if (editable) el.textContent = "";
+      else setNativeValue(el, "");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
+    const text = String(params.text ?? "");
+    for (const char of text) {
+      el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, data: char, inputType: "insertText" }));
+      if (editable) {
+        document.execCommand("insertText", false, char);
+      } else {
+        setNativeValue(el, (el.value ?? "") + char);
+      }
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, data: char, inputType: "insertText" }));
+      await new Promise((r) => setTimeout(r, 30 + Math.random() * 90));
+    }
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+
+    const written = editable ? el.textContent : el.value;
+    if (text && !String(written ?? "").includes(text.slice(0, 8))) {
+      // React sometimes rejects synthetic input; ask for the debugger fallback.
+      return { needs_cdp: true, typed_into: label(el).slice(0, 60) };
+    }
+
+    if (params.press_enter) {
+      for (const kind of ["keydown", "keypress", "keyup"]) {
+        el.dispatchEvent(new KeyboardEvent(kind, { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+      }
+    }
+    return { typed_into: label(el).slice(0, 60) || el.tagName };
+  }
+
+  function pressKey(params) {
+    const target = resolve(params) ?? document.activeElement ?? document.body;
+    const mods = params.modifiers ?? [];
+    const init = {
+      key: params.key,
+      code: params.key,
+      bubbles: true,
+      ctrlKey: mods.includes("ctrl"),
+      shiftKey: mods.includes("shift"),
+      altKey: mods.includes("alt"),
+      metaKey: mods.includes("meta"),
+    };
+    for (const kind of ["keydown", "keypress", "keyup"]) {
+      target.dispatchEvent(new KeyboardEvent(kind, init));
+    }
+    return { pressed: params.key };
+  }
+
+  async function hover(params) {
+    const el = resolve(params);
+    if (!el) return { error: "element_not_found" };
+    await prepare(el);
+    el.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    return { hovered: label(el).slice(0, 60) };
+  }
+
+  async function selectOption(params) {
+    const el = resolve(params);
+    if (!(el instanceof HTMLSelectElement)) return { error: "not_a_select" };
+    await prepare(el);
+    const option = [...el.options].find(
+      (o) => o.value === params.value || o.text.trim() === String(params.label ?? params.value).trim(),
+    );
+    if (!option) return { error: "option_not_found" };
+    el.value = option.value;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return { selected: option.text };
+  }
+
+  async function scroll(params) {
+    if (params.to_ref != null) {
+      const el = refs.get(Number(params.to_ref));
+      if (!el) return { error: "element_not_found" };
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      return { scrolled_to: params.to_ref };
+    }
+    const amount = params.amount ?? Math.round(innerHeight * 0.8);
+    const map = { down: [0, amount], up: [0, -amount], right: [amount, 0], left: [-amount, 0] };
+    const [x, y] = map[params.direction ?? "down"] ?? [0, amount];
+    const container = params.selector ? document.querySelector(params.selector) : window;
+    (container ?? window).scrollBy(x, y);
+    await new Promise((r) => setTimeout(r, 400));
+    return { scrolled: params.direction ?? "down" };
+  }
+
+  async function dragDrop(params) {
+    const from = resolve({ ref: params.from_ref, selector: params.from_selector });
+    const to = resolve({ ref: params.to_ref, selector: params.to_selector });
+    if (!from || !to) return { error: "element_not_found" };
+    const dt = new DataTransfer();
+    from.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
+    to.dispatchEvent(new DragEvent("dragover", { bubbles: true, dataTransfer: dt }));
+    to.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: dt }));
+    from.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: dt }));
+    return { dropped: true };
+  }
+
+  async function waitFor(params) {
+    const deadline = Date.now() + (params.timeout_ms ?? 15000);
+    if (params.ms) {
+      await new Promise((r) => setTimeout(r, Math.min(params.ms, 25000)));
+      return { waited_ms: params.ms };
+    }
+    for (;;) {
+      if (params.selector && document.querySelector(params.selector)) return { found: params.selector };
+      if (params.text && (document.body.innerText ?? "").includes(params.text)) return { found: params.text };
+      if (params.url_contains && location.href.includes(params.url_contains)) return { found: location.href };
+      if (Date.now() > deadline) return { error: "wait_for_timeout" };
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+
+  function readText(params) {
+    const root = params.selector ? document.querySelector(params.selector) : document.body;
+    if (!root) return { error: "selector_not_found" };
+    const text = (root.innerText ?? "").replace(/\n{3,}/g, "\n\n").trim();
+    return { text: text.slice(0, params.max_length ?? MAX_TEXT), truncated: text.length > MAX_TEXT };
+  }
+
+  function extract(params) {
+    const nodes = [...document.querySelectorAll(params.selector ?? "a[href]")].slice(0, params.limit ?? 100);
+    const fields = params.fields ?? ["text", "href"];
+    return {
+      items: nodes.map((el) => {
+        const item = {};
+        for (const field of fields) {
+          if (field === "text") item.text = (el.innerText ?? "").trim().slice(0, 300);
+          else if (field === "href") item.href = el.getAttribute("href");
+          else if (field === "src") item.src = el.getAttribute("src") ?? el.querySelector("img")?.src ?? null;
+          else if (field === "html") item.html = el.innerHTML.slice(0, 1000);
+          else item[field] = el.getAttribute(field);
+        }
+        return item;
+      }),
+    };
+  }
+
+  function findText(params) {
+    snapshot();
+    const needle = String(params.text ?? "").toLowerCase();
+    const matches = [];
+    for (const [ref, el] of refs) {
+      if (label(el).toLowerCase().includes(needle)) {
+        matches.push({ ref, text: label(el).slice(0, 120), role: el.getAttribute("role") ?? el.tagName.toLowerCase() });
+      }
+    }
+    return { matches: matches.slice(0, 25) };
+  }
+
+  /* ------------------------------------------------------------ */
+  /* Files and clipboard                                           */
+  /* ------------------------------------------------------------ */
+
+  async function setFileInput(params) {
+    const el = resolve(params);
+    if (!(el instanceof HTMLInputElement) || el.type !== "file") return { ok: false, error: "not_a_file_input" };
+    const blob = await (await fetch(params.dataUrl)).blob();
+    const file = new File([blob], params.filename ?? "upload.png", { type: params.type ?? blob.type });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    el.files = dt.files;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return { ok: el.files.length === 1 };
+  }
+
+  async function pasteImage(params) {
+    const el = resolve(params) ?? document.activeElement ?? document.body;
+    const blob = await (await fetch(params.dataUrl)).blob();
+    const file = new File([blob], params.filename ?? "image.png", { type: params.type ?? blob.type });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData: dt }));
+    return { ok: true };
+  }
+
+  const resolveSrc = (params) => {
+    const el = resolve(params);
+    return { src: el?.currentSrc || el?.src || el?.querySelector?.("img")?.src || el?.getAttribute?.("href") || null };
+  };
+
+  /* ------------------------------------------------------------ */
+  /* Adapters                                                      */
+  /* ------------------------------------------------------------ */
+
+  const ADAPTERS = {
+    "chatgpt.com": "chatgpt.js",
+    "gemini.google.com": "gemini.js",
+    "claude.ai": "claude.js",
+    "instagram.com": "instagram.js",
+    "mail.google.com": "gmail.js",
+    "www.google.com": "maps.js",
+    "google.com": "maps.js",
+  };
+
+  async function loadAdapter() {
+    if (adapter !== null) return adapter;
+    const file = ADAPTERS[location.hostname.replace(/^www\./, "")] ?? ADAPTERS[location.hostname];
+    if (!file) return (adapter = false);
+    try {
+      const mod = await import(chrome.runtime.getURL(`adapters/${file}`));
+      adapter = mod.default ?? mod;
+    } catch {
+      adapter = false;
+    }
+    return adapter;
+  }
+
+  async function runMacro(params) {
+    const mod = await loadAdapter();
+    if (!mod || typeof mod[params.name] !== "function") {
+      return {
+        error: `macro_unavailable: no "${params.name}" helper for ${location.hostname} — fall back to snapshot + click + type`,
+      };
+    }
+    try {
+      const out = await mod[params.name](params.args ?? {}, {
+        resolve,
+        click,
+        type,
+        waitFor,
+        snapshot,
+        readText,
+        extract,
+        scroll,
+        pressKey,
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+      });
+      return { macro: params.name, ...(out ?? {}) };
+    } catch (error) {
+      return { error: `macro_failed: ${params.name}: ${String(error.message ?? error)}` };
+    }
+  }
+
+  /* ------------------------------------------------------------ */
+  /* Message router                                                */
+  /* ------------------------------------------------------------ */
+
+  const JOBS = {
+    snapshot: () => snapshot(),
+    "mark-refs": () => markRefs(),
+    "unmark-refs": () => unmarkRefs(),
+    "show-banner": () => (showBanner(), { ok: true }),
+    "hide-banner": () => (hideBanner(), { ok: true }),
+    "read-text": readText,
+    extract,
+    "find-text": findText,
+    click,
+    type,
+    "press-key": pressKey,
+    hover,
+    "select-option": selectOption,
+    scroll,
+    "drag-drop": dragDrop,
+    "wait-for": waitFor,
+    "set-file-input": setFileInput,
+    "paste-image": pasteImage,
+    "resolve-src": resolveSrc,
+    "run-macro": runMacro,
+    "clipboard-read": async () => ({ text: await navigator.clipboard.readText().catch(() => "") }),
+    "clipboard-write": async (p) => {
+      await navigator.clipboard.writeText(p.text ?? "");
+      return { ok: true };
+    },
+  };
+
+  chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+    if (!msg?.__autopilot) return;
+    const job = JOBS[msg.job];
+    if (!job) {
+      respond({ error: `unknown_job: ${msg.job}` });
+      return true;
+    }
+    Promise.resolve(job(msg.payload ?? {}))
+      .then((result) => {
+        // Any action result carries a stop signal when the page needs a human.
+        const interrupt = ["click", "type", "run-macro"].includes(msg.job) ? interruptReason() : null;
+        respond(interrupt ? { ...result, interrupt } : result);
+      })
+      .catch((error) => respond({ error: String(error.message ?? error) }));
+    return true;
+  });
+})();

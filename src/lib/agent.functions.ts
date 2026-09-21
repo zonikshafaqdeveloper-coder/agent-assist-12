@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { runVisionLoop } from "./browser.functions";
 
 const GATEWAY = "https://ai.gateway.lovable.dev/v1/responses";
 
@@ -132,14 +133,20 @@ const PLAN_SCHEMA: JsonSchema = {
   },
 };
 
-const CAPABILITIES = `Capabilities available RIGHT NOW: reasoning, write_content (captions, hashtags, emails, research write-ups, plans).
-Capabilities NOT connected yet (mark the step with the matching tool, it will report as blocked): generate_image, browser, instagram, gmail, google_maps, storage.
+const CAPABILITIES = `Capabilities available RIGHT NOW: reasoning, write_content (captions, hashtags, emails, research write-ups, plans), and browser (controlling the user's real logged-in Chrome through the paired bridge extension: opening sites, reading pages, clicking, typing, downloading, uploading). Use the browser tool for anything on chatgpt.com, gemini.google.com, claude.ai, instagram.com, mail.google.com, google.com/maps, facebook.com or justdial.com.
+Capabilities NOT connected yet (mark the step with the matching tool, it will report as blocked): generate_image, instagram, gmail, google_maps, storage.
 Any step that publishes, sends, or emails anything MUST have needs_approval = true.`;
 
 async function loadContext(
   supabase: { from: (t: string) => any },
   userId: string,
-): Promise<{ model: string; autoApprove: boolean; killSwitch: boolean; brand: string }> {
+): Promise<{
+  model: string;
+  autoApprove: boolean;
+  killSwitch: boolean;
+  brand: string;
+  maxSteps: number;
+}> {
   const [{ data: settings }, { data: brand }] = await Promise.all([
     supabase.from("agent_settings").select("*").eq("user_id", userId).maybeSingle(),
     supabase.from("brand_profiles").select("*").eq("user_id", userId).maybeSingle(),
@@ -156,6 +163,7 @@ async function loadContext(
     autoApprove: Boolean(settings?.auto_approve),
     killSwitch: Boolean(settings?.kill_switch),
     brand: brandText,
+    maxSteps: Number(settings?.max_steps ?? 40),
   };
 }
 
@@ -232,7 +240,6 @@ const BLOCKED: Record<string, string> = {
   gmail: "Gmail is not connected yet (phase 4).",
   google_maps: "The lead finder is not connected yet (phase 5).",
   storage: "Media storage is not connected yet (phase 3).",
-  browser: "The Chrome extension is not paired yet (phase 2).",
 };
 
 export const executeStep = createServerFn({ method: "POST" })
@@ -295,6 +302,44 @@ export const executeStep = createServerFn({ method: "POST" })
       .filter((p: { result: string | null }) => p.result)
       .map((p: { title: string; result: string | null }) => `- ${p.title}: ${p.result}`)
       .join("\n");
+
+    // Browser steps run the vision loop against the paired Chrome extension.
+    if (step.tool === "browser") {
+      const loop = await runVisionLoop({
+        supabase,
+        userId,
+        callGateway,
+        model: ctx.model,
+        brand: ctx.brand,
+        goal: `Overall task: ${task?.prompt ?? ""}\nThis step: ${step.title}. ${step.detail ?? ""}\n\nResults so far:\n${history || "none"}`,
+        taskId: step.task_id,
+        stepId: step.id,
+        maxSteps: ctx.maxSteps,
+        autoApprove: ctx.autoApprove,
+      });
+
+      if (loop.status !== "awaiting_approval") {
+        await supabase
+          .from("task_steps")
+          .update({
+            status: loop.status,
+            result: loop.transcript,
+            logs: "tool: browser",
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", step.id);
+      }
+
+      await supabase.from("agent_logs").insert({
+        user_id: userId,
+        task_id: step.task_id,
+        level: loop.status === "failed" ? "warn" : "info",
+        message: `Browser step "${step.title}" → ${loop.status}`,
+      });
+
+      return { status: loop.status, result: loop.transcript };
+    }
+
 
     let output: string;
     try {

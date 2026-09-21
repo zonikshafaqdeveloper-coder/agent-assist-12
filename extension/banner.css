@@ -1,0 +1,43 @@
+/* The "agent is controlling this tab" banner injected by content.js. */
+#autopilot-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  background: #0b0f14;
+  color: #eafff6;
+  font: 600 13px/1.3 system-ui, -apple-system, Segoe UI, sans-serif;
+  border-bottom: 2px solid #34d39a;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+#autopilot-banner .ap-spacer {
+  flex: 1;
+}
+
+#autopilot-banner button {
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  font: 700 13px/1 system-ui, sans-serif;
+  padding: 9px 16px;
+}
+
+#autopilot-banner .ap-stop {
+  background: #e5484d;
+  color: #fff;
+  font-size: 15px;
+  padding: 11px 22px;
+}
+
+#autopilot-banner .ap-takeover {
+  background: #1d2b33;
+  color: #cbe9dd;
+  font-weight: 600;
+  padding: 8px 12px;
+}
