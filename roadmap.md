@@ -7,12 +7,20 @@
 - Human approval gate with editable preview; auto-approve OFF by default
 - Task history with re-run, brand profile, kill switch, allowed sites, daily email limit
 
-## Phase 2 — next
-- Manifest V3 Chrome extension in /extension, pairing code, realtime command channel
-- Commands: open_url, new_tab, switch_tab, click, type, press_key, scroll, wait_for,
-  read_page_text, screenshot, download_file, upload_file_to_input, extract_elements
-- Vision loop (screenshot + page text), selector retry, domain whitelist enforcement,
-  "Agent is controlling this tab" banner with STOP, site adapters
+## Phase 2 — done
+- Manifest V3 Chrome extension in /extension (no build step), 6-digit pairing, command queue
+- 27 commands incl. page snapshot with numbered refs, human-like click/type (CDP fallback),
+  screenshots with ref markers, downloads, file-input uploads, clipboard, macros
+- Vision loop (screenshot + snapshot → next action), max steps per task, selector retry with a
+  fresh snapshot on failure, domain whitelist + permanent banking/password blocklist
+- "Agent is controlling this tab" banner with STOP and Take over, Ctrl+Shift+X emergency stop,
+  AutoPilot tab group, CAPTCHA/login/2FA pause, action log in agent_logs
+- Site adapters: chatgpt.com, gemini.google.com, claude.ai, instagram.com, mail.google.com,
+  google.com/maps — with generic fallback when a site changes
+- Settings: pairing card, extension status, allowed sites, clipboard toggle, max steps,
+  emergency stop; plus a Test browser control page
+- Note: media capture/upload endpoints are live and used by the extension; the Media Library
+  page itself lands in phase 3
 
 ## Phase 3
 - Image generation (API primary, browser fallback), Supabase Storage media library,
