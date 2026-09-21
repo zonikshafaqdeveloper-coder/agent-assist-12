@@ -81,6 +81,8 @@ function SettingsPage() {
         model: data.settings.model,
         auto_approve: data.settings.auto_approve,
         kill_switch: data.settings.kill_switch,
+        allow_clipboard: data.settings.allow_clipboard ?? false,
+        max_steps: data.settings.max_steps ?? 40,
         daily_email_limit: data.settings.daily_email_limit,
         domains: (data.settings.domain_whitelist ?? []).join(", "),
       });
@@ -104,6 +106,8 @@ function SettingsPage() {
         model: agent.model,
         auto_approve: agent.auto_approve,
         kill_switch: agent.kill_switch,
+        allow_clipboard: agent.allow_clipboard,
+        max_steps: Math.min(Math.max(Number(agent.max_steps) || 40, 1), 200),
         daily_email_limit: Number(agent.daily_email_limit) || 30,
         domain_whitelist: agent.domains
           .split(",")
