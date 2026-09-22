@@ -337,6 +337,84 @@ export const executeStep = createServerFn({ method: "POST" })
       return { status: loop.status, result: loop.transcript };
     }
 
+    // Picture steps: generate images and save them to the media library.
+    if (step.tool === "generate_image" || step.tool === "storage") {
+      const { generateAndStore } = await import("./images.functions");
+      const { data: settings } = await supabase
+        .from("agent_settings")
+        .select("image_provider")
+        .eq("user_id", userId)
+        .maybeSingle();
+      const made = await generateAndStore({
+        supabase,
+        userId,
+        model: ctx.model,
+        imageProvider: settings?.image_provider ?? "auto",
+        request: `${step.title}. ${step.detail ?? ""} (overall task: ${task?.prompt ?? ""})`,
+        count: 2,
+        size: "portrait",
+        taskId: step.task_id,
+      });
+      const summary = `Created ${made.assets.length} image(s) in your Media Library.\nPrompt used: ${made.prompt}`;
+      await supabase
+        .from("task_steps")
+        .update({
+          status: "done",
+          result: summary,
+          screenshot_url: made.assets[0]?.url ?? null,
+          logs: `tool: image (${made.provider})`,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", step.id);
+      return { status: "done", result: summary };
+    }
+
+    // Instagram steps: build a draft post and hand it to you for approval.
+    if (step.tool === "instagram") {
+      const { writeCaptionFor } = await import("./caption.functions");
+      const caption = await writeCaptionFor({
+        supabase,
+        userId,
+        model: ctx.model,
+        context: `${task?.prompt ?? ""}\nStep: ${step.title}. ${step.detail ?? ""}`,
+      });
+      const { data: media } = await supabase
+        .from("media_assets")
+        .select("id")
+        .eq("user_id", userId)
+        .eq("task_id", step.task_id)
+        .order("created_at", { ascending: true })
+        .limit(10);
+      const mediaIds = (media ?? []).map((m: { id: string }) => m.id);
+
+      const { data: post } = await supabase
+        .from("scheduled_posts")
+        .insert({
+          user_id: userId,
+          task_id: step.task_id,
+          type: mediaIds.length > 1 ? "carousel" : "image",
+          media_ids: mediaIds,
+          caption: [caption.hook, caption.body, caption.cta].filter(Boolean).join("\n\n"),
+          hashtags: caption.hashtags.join(" "),
+          alt_text: caption.alt_text,
+          status: "awaiting_approval",
+        })
+        .select("id")
+        .single();
+
+      const preview = `A post is ready in your Calendar for approval (${mediaIds.length} image(s)).\n\n${caption.caption}`;
+      await supabase
+        .from("task_steps")
+        .update({
+          status: "awaiting_approval",
+          preview,
+          result: preview,
+          logs: `tool: instagram (post ${post?.id ?? "draft"})`,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", step.id);
+      return { status: "awaiting_approval", result: preview };
+    }
 
     let output: string;
     try {
