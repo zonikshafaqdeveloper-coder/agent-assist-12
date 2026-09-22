@@ -235,11 +235,8 @@ export const createTaskWithPlan = createServerFn({ method: "POST" })
   });
 
 const BLOCKED: Record<string, string> = {
-  generate_image: "Image generation is not connected yet (phase 3).",
-  instagram: "Instagram publishing is not connected yet (phase 3).",
   gmail: "Gmail is not connected yet (phase 4).",
   google_maps: "The lead finder is not connected yet (phase 5).",
-  storage: "Media storage is not connected yet (phase 3).",
 };
 
 export const executeStep = createServerFn({ method: "POST" })
