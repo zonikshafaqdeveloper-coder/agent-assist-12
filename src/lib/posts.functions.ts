@@ -68,15 +68,19 @@ export const updatePost = createServerFn({ method: "POST" })
     },
   )
   .handler(async ({ data, context }) => {
-    const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (data.caption !== null) update["caption"] = data.caption;
-    if (data.hashtags !== null) update["hashtags"] = data.hashtags;
-    if (data.altText !== null) update["alt_text"] = data.altText;
-    if (data.scheduledFor !== null) update["scheduled_for"] = data.scheduledFor;
-    if (data.mediaIds) {
-      update["media_ids"] = data.mediaIds;
-      update["type"] = data.mediaIds.length > 1 ? "carousel" : "image";
-    }
+    const update = {
+      updated_at: new Date().toISOString(),
+      ...(data.caption !== null ? { caption: data.caption } : {}),
+      ...(data.hashtags !== null ? { hashtags: data.hashtags } : {}),
+      ...(data.altText !== null ? { alt_text: data.altText } : {}),
+      ...(data.scheduledFor !== null ? { scheduled_for: data.scheduledFor } : {}),
+      ...(data.mediaIds
+        ? {
+            media_ids: data.mediaIds,
+            type: data.mediaIds.length > 1 ? "carousel" : "image",
+          }
+        : {}),
+    };
     const { error } = await context.supabase
       .from("scheduled_posts")
       .update(update)

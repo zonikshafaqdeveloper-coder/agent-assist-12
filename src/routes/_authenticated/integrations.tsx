@@ -6,7 +6,7 @@ import { InstagramCard } from "@/components/InstagramCard";
 
 export const Route = createFileRoute("/_authenticated/integrations")({
   validateSearch: (search: Record<string, unknown>) => ({
-    instagram: typeof search.instagram === "string" ? search.instagram : undefined,
+    instagram: typeof search["instagram"] === "string" ? (search["instagram"] as string) : undefined,
   }),
   head: () => ({
     meta: [
