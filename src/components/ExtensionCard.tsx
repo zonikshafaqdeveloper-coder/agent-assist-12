@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Chrome, Copy, OctagonX, RefreshCw } from "lucide-react";
+import { Chrome, Copy, Download, OctagonX, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   emergencyStop,
@@ -96,7 +96,12 @@ export function ExtensionCard() {
       ) : null}
 
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button onClick={() => codeMutation.mutate()} disabled={codeMutation.isPending}>
+        <Button asChild>
+          <a href="/autopilot-browser-bridge.zip" download>
+            <Download className="size-4" /> Install extension
+          </a>
+        </Button>
+        <Button variant="outline" onClick={() => codeMutation.mutate()} disabled={codeMutation.isPending}>
           {code ? "New pairing code" : "Generate pairing code"}
         </Button>
         <Button variant="outline" asChild>

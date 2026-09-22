@@ -1,0 +1,193 @@
+// Shared Lovable AI Gateway callers. Server-side only in practice (they read
+// LOVABLE_API_KEY inside the function), but kept import-safe for *.functions.ts.
+
+const TEXT_URL = "https://ai.gateway.lovable.dev/v1/responses";
+const IMAGE_URL = "https://ai.gateway.lovable.dev/v1/images/generations";
+
+export type JsonSchema = Record<string, unknown>;
+
+function key(): string {
+  const value = process.env["LOVABLE_API_KEY"];
+  if (!value) throw new Error("AI is not configured for this project yet.");
+  return value;
+}
+
+/** Streaming text/JSON call. The stream is consumed here; final text returned. */
+export async function callGateway(options: {
+  model: string;
+  system: string;
+  input: string;
+  schema?: { name: string; schema: JsonSchema };
+}): Promise<string> {
+  const body: Record<string, unknown> = {
+    model: options.model,
+    instructions: options.system,
+    input: options.input,
+    stream: true,
+    store: false,
+    reasoning: { effort: "low", summary: "auto" },
+    include: ["reasoning.encrypted_content"],
+  };
+  if (options.schema) {
+    body["text"] = {
+      format: {
+        type: "json_schema",
+        name: options.schema.name,
+        strict: true,
+        schema: options.schema.schema,
+      },
+    };
+  }
+
+  const res = await fetch(TEXT_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Lovable-API-Key": key(),
+      "X-Lovable-AIG-SDK": "fetch",
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    const detail = await res.text();
+    if (res.status === 402) throw new Error("AI credits are exhausted. Top up to keep going.");
+    if (res.status === 429) throw new Error("The AI service is busy right now. Try again shortly.");
+    throw new Error(`AI request failed (${res.status}): ${detail.slice(0, 300)}`);
+  }
+  if (!res.body) throw new Error("AI request returned no data.");
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let text = "";
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) continue;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      try {
+        const event = JSON.parse(payload) as {
+          type?: string;
+          delta?: string;
+          response?: { output_text?: string };
+        };
+        if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
+          text += event.delta;
+        } else if (event.type === "response.completed" && !text) {
+          text = event.response?.output_text ?? "";
+        }
+      } catch {
+        // keep-alive / non-JSON frame
+      }
+    }
+  }
+
+  return text.trim();
+}
+
+export type GeneratedImage = { base64: string; mime: string };
+
+/** Built-in Lovable AI image generation. */
+export async function generateWithLovable(args: {
+  prompt: string;
+  count: number;
+  size: string;
+}): Promise<GeneratedImage[]> {
+  const res = await fetch(IMAGE_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${key()}`,
+      "X-Lovable-AIG-SDK": "fetch",
+    },
+    body: JSON.stringify({
+      model: "openai/gpt-image-2.5-sunburst",
+      prompt: args.prompt,
+      n: args.count,
+      size: args.size,
+      output_format: "jpeg",
+    }),
+  });
+  if (!res.ok) {
+    const detail = await res.text();
+    if (res.status === 402) throw new Error("AI credits are exhausted. Top up to keep going.");
+    throw new Error(`Image generation failed (${res.status}): ${detail.slice(0, 300)}`);
+  }
+  const json = (await res.json()) as { data?: Array<{ b64_json?: string; url?: string }> };
+  const out: GeneratedImage[] = [];
+  for (const item of json.data ?? []) {
+    if (item.b64_json) {
+      out.push({ base64: item.b64_json, mime: "image/jpeg" });
+    } else if (item.url) {
+      const file = await fetch(item.url);
+      const buf = Buffer.from(await file.arrayBuffer());
+      out.push({ base64: buf.toString("base64"), mime: file.headers.get("content-type") ?? "image/png" });
+    }
+  }
+  if (!out.length) throw new Error("The image service returned nothing.");
+  return out;
+}
+
+/** The user's own OpenAI key. */
+export async function generateWithOpenAI(args: {
+  apiKey: string;
+  prompt: string;
+  count: number;
+  size: string;
+}): Promise<GeneratedImage[]> {
+  const res = await fetch("https://api.openai.com/v1/images/generations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${args.apiKey}` },
+    body: JSON.stringify({
+      model: "gpt-image-1",
+      prompt: args.prompt,
+      n: args.count,
+      size: args.size,
+      output_format: "jpeg",
+    }),
+  });
+  if (!res.ok) throw new Error(`OpenAI images failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
+  const json = (await res.json()) as { data?: Array<{ b64_json?: string }> };
+  const out = (json.data ?? [])
+    .filter((d) => d.b64_json)
+    .map((d) => ({ base64: d.b64_json as string, mime: "image/jpeg" }));
+  if (!out.length) throw new Error("OpenAI returned no image.");
+  return out;
+}
+
+/** The user's own Google AI Studio (Gemini) key. */
+export async function generateWithGemini(args: {
+  apiKey: string;
+  prompt: string;
+  count: number;
+}): Promise<GeneratedImage[]> {
+  const out: GeneratedImage[] = [];
+  for (let i = 0; i < args.count; i++) {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${args.apiKey}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contents: [{ parts: [{ text: args.prompt }] }] }),
+      },
+    );
+    if (!res.ok) throw new Error(`Gemini images failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
+    const json = (await res.json()) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
+      }>;
+    };
+    const part = json.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+    if (!part?.inlineData?.data) throw new Error("Gemini returned no image.");
+    out.push({ base64: part.inlineData.data, mime: part.inlineData.mimeType ?? "image/png" });
+  }
+  return out;
+}

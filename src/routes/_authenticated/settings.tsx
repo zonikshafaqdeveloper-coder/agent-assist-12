@@ -63,6 +63,8 @@ function SettingsPage() {
     kill_switch: false,
     allow_clipboard: false,
     max_steps: 40,
+    image_provider: "auto",
+    daily_post_limit: 3,
     daily_email_limit: 30,
     domains: "instagram.com, mail.google.com, google.com",
   });
@@ -83,6 +85,8 @@ function SettingsPage() {
         kill_switch: data.settings.kill_switch,
         allow_clipboard: data.settings.allow_clipboard ?? false,
         max_steps: data.settings.max_steps ?? 40,
+        image_provider: data.settings.image_provider ?? "auto",
+        daily_post_limit: data.settings.daily_post_limit ?? 3,
         daily_email_limit: data.settings.daily_email_limit,
         domains: (data.settings.domain_whitelist ?? []).join(", "),
       });
@@ -108,6 +112,8 @@ function SettingsPage() {
         kill_switch: agent.kill_switch,
         allow_clipboard: agent.allow_clipboard,
         max_steps: Math.min(Math.max(Number(agent.max_steps) || 40, 1), 200),
+        image_provider: agent.image_provider,
+        daily_post_limit: Math.min(Math.max(Number(agent.daily_post_limit) || 3, 1), 10),
         daily_email_limit: Number(agent.daily_email_limit) || 30,
         domain_whitelist: agent.domains
           .split(",")
@@ -195,6 +201,34 @@ function SettingsPage() {
                   onChange={(e) =>
                     setAgent({ ...agent, daily_email_limit: Number(e.target.value) })
                   }
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Picture engine</Label>
+                <Select
+                  value={agent.image_provider}
+                  onValueChange={(v) => setAgent({ ...agent, image_provider: v })}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">Automatic (your key first)</SelectItem>
+                    <SelectItem value="lovable">Built-in engine</SelectItem>
+                    <SelectItem value="openai">Your OpenAI key</SelectItem>
+                    <SelectItem value="gemini">Your Gemini key</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="posts">Instagram posts per day</Label>
+                <Input
+                  id="posts"
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={agent.daily_post_limit}
+                  onChange={(e) => setAgent({ ...agent, daily_post_limit: Number(e.target.value) })}
                 />
               </div>
               <div className="space-y-2">

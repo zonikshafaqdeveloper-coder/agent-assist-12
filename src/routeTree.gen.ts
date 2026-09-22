@@ -14,12 +14,17 @@ import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedAgentRouteImport } from './routes/_authenticated/agent'
 import { Route as AuthenticatedBrowserTestRouteImport } from './routes/_authenticated/browser-test'
+import { Route as AuthenticatedCalendarRouteImport } from './routes/_authenticated/calendar'
+import { Route as AuthenticatedIntegrationsRouteImport } from './routes/_authenticated/integrations'
+import { Route as AuthenticatedMediaRouteImport } from './routes/_authenticated/media'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
 import { Route as AuthenticatedTasksRouteImport } from './routes/_authenticated/tasks'
+import { Route as ApiPublicCronInstagramSchedulerRouteImport } from './routes/api/public/cron/instagram-scheduler'
 import { Route as ApiPublicExtensionMediaRouteImport } from './routes/api/public/extension/media'
 import { Route as ApiPublicExtensionPairRouteImport } from './routes/api/public/extension/pair'
 import { Route as ApiPublicExtensionResultRouteImport } from './routes/api/public/extension/result'
 import { Route as ApiPublicExtensionSyncRouteImport } from './routes/api/public/extension/sync'
+import { Route as ApiPublicInstagramCallbackRouteImport } from './routes/api/public/instagram/callback'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -46,6 +51,22 @@ const AuthenticatedBrowserTestRoute =
     path: '/browser-test',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedCalendarRoute = AuthenticatedCalendarRouteImport.update({
+  id: '/calendar',
+  path: '/calendar',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedIntegrationsRoute =
+  AuthenticatedIntegrationsRouteImport.update({
+    id: '/integrations',
+    path: '/integrations',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedMediaRoute = AuthenticatedMediaRouteImport.update({
+  id: '/media',
+  path: '/media',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedSettingsRoute = AuthenticatedSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -56,6 +77,12 @@ const AuthenticatedTasksRoute = AuthenticatedTasksRouteImport.update({
   path: '/tasks',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const ApiPublicCronInstagramSchedulerRoute =
+  ApiPublicCronInstagramSchedulerRouteImport.update({
+    id: '/api/public/cron/instagram-scheduler',
+    path: '/api/public/cron/instagram-scheduler',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicExtensionMediaRoute = ApiPublicExtensionMediaRouteImport.update({
   id: '/api/public/extension/media',
   path: '/api/public/extension/media',
@@ -77,30 +104,46 @@ const ApiPublicExtensionSyncRoute = ApiPublicExtensionSyncRouteImport.update({
   path: '/api/public/extension/sync',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicInstagramCallbackRoute =
+  ApiPublicInstagramCallbackRouteImport.update({
+    id: '/api/public/instagram/callback',
+    path: '/api/public/instagram/callback',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/agent': typeof AuthenticatedAgentRoute
   '/browser-test': typeof AuthenticatedBrowserTestRoute
+  '/calendar': typeof AuthenticatedCalendarRoute
+  '/integrations': typeof AuthenticatedIntegrationsRoute
+  '/media': typeof AuthenticatedMediaRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/tasks': typeof AuthenticatedTasksRoute
+  '/api/public/cron/instagram-scheduler': typeof ApiPublicCronInstagramSchedulerRoute
   '/api/public/extension/media': typeof ApiPublicExtensionMediaRoute
   '/api/public/extension/pair': typeof ApiPublicExtensionPairRoute
   '/api/public/extension/result': typeof ApiPublicExtensionResultRoute
   '/api/public/extension/sync': typeof ApiPublicExtensionSyncRoute
+  '/api/public/instagram/callback': typeof ApiPublicInstagramCallbackRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/agent': typeof AuthenticatedAgentRoute
   '/browser-test': typeof AuthenticatedBrowserTestRoute
+  '/calendar': typeof AuthenticatedCalendarRoute
+  '/integrations': typeof AuthenticatedIntegrationsRoute
+  '/media': typeof AuthenticatedMediaRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/tasks': typeof AuthenticatedTasksRoute
+  '/api/public/cron/instagram-scheduler': typeof ApiPublicCronInstagramSchedulerRoute
   '/api/public/extension/media': typeof ApiPublicExtensionMediaRoute
   '/api/public/extension/pair': typeof ApiPublicExtensionPairRoute
   '/api/public/extension/result': typeof ApiPublicExtensionResultRoute
   '/api/public/extension/sync': typeof ApiPublicExtensionSyncRoute
+  '/api/public/instagram/callback': typeof ApiPublicInstagramCallbackRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -109,12 +152,17 @@ export interface FileRoutesById {
   '/auth': typeof AuthRoute
   '/_authenticated/agent': typeof AuthenticatedAgentRoute
   '/_authenticated/browser-test': typeof AuthenticatedBrowserTestRoute
+  '/_authenticated/calendar': typeof AuthenticatedCalendarRoute
+  '/_authenticated/integrations': typeof AuthenticatedIntegrationsRoute
+  '/_authenticated/media': typeof AuthenticatedMediaRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/tasks': typeof AuthenticatedTasksRoute
+  '/api/public/cron/instagram-scheduler': typeof ApiPublicCronInstagramSchedulerRoute
   '/api/public/extension/media': typeof ApiPublicExtensionMediaRoute
   '/api/public/extension/pair': typeof ApiPublicExtensionPairRoute
   '/api/public/extension/result': typeof ApiPublicExtensionResultRoute
   '/api/public/extension/sync': typeof ApiPublicExtensionSyncRoute
+  '/api/public/instagram/callback': typeof ApiPublicInstagramCallbackRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -123,24 +171,34 @@ export interface FileRouteTypes {
     | '/auth'
     | '/agent'
     | '/browser-test'
+    | '/calendar'
+    | '/integrations'
+    | '/media'
     | '/settings'
     | '/tasks'
+    | '/api/public/cron/instagram-scheduler'
     | '/api/public/extension/media'
     | '/api/public/extension/pair'
     | '/api/public/extension/result'
     | '/api/public/extension/sync'
+    | '/api/public/instagram/callback'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/auth'
     | '/agent'
     | '/browser-test'
+    | '/calendar'
+    | '/integrations'
+    | '/media'
     | '/settings'
     | '/tasks'
+    | '/api/public/cron/instagram-scheduler'
     | '/api/public/extension/media'
     | '/api/public/extension/pair'
     | '/api/public/extension/result'
     | '/api/public/extension/sync'
+    | '/api/public/instagram/callback'
   id:
     | '__root__'
     | '/'
@@ -148,22 +206,29 @@ export interface FileRouteTypes {
     | '/auth'
     | '/_authenticated/agent'
     | '/_authenticated/browser-test'
+    | '/_authenticated/calendar'
+    | '/_authenticated/integrations'
+    | '/_authenticated/media'
     | '/_authenticated/settings'
     | '/_authenticated/tasks'
+    | '/api/public/cron/instagram-scheduler'
     | '/api/public/extension/media'
     | '/api/public/extension/pair'
     | '/api/public/extension/result'
     | '/api/public/extension/sync'
+    | '/api/public/instagram/callback'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
+  ApiPublicCronInstagramSchedulerRoute: typeof ApiPublicCronInstagramSchedulerRoute
   ApiPublicExtensionMediaRoute: typeof ApiPublicExtensionMediaRoute
   ApiPublicExtensionPairRoute: typeof ApiPublicExtensionPairRoute
   ApiPublicExtensionResultRoute: typeof ApiPublicExtensionResultRoute
   ApiPublicExtensionSyncRoute: typeof ApiPublicExtensionSyncRoute
+  ApiPublicInstagramCallbackRoute: typeof ApiPublicInstagramCallbackRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -203,6 +268,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedBrowserTestRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/calendar': {
+      id: '/_authenticated/calendar'
+      path: '/calendar'
+      fullPath: '/calendar'
+      preLoaderRoute: typeof AuthenticatedCalendarRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/integrations': {
+      id: '/_authenticated/integrations'
+      path: '/integrations'
+      fullPath: '/integrations'
+      preLoaderRoute: typeof AuthenticatedIntegrationsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/media': {
+      id: '/_authenticated/media'
+      path: '/media'
+      fullPath: '/media'
+      preLoaderRoute: typeof AuthenticatedMediaRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/settings': {
       id: '/_authenticated/settings'
       path: '/settings'
@@ -216,6 +302,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/tasks'
       preLoaderRoute: typeof AuthenticatedTasksRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/api/public/cron/instagram-scheduler': {
+      id: '/api/public/cron/instagram-scheduler'
+      path: '/api/public/cron/instagram-scheduler'
+      fullPath: '/api/public/cron/instagram-scheduler'
+      preLoaderRoute: typeof ApiPublicCronInstagramSchedulerRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/public/extension/media': {
       id: '/api/public/extension/media'
@@ -245,12 +338,22 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicExtensionSyncRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/instagram/callback': {
+      id: '/api/public/instagram/callback'
+      path: '/api/public/instagram/callback'
+      fullPath: '/api/public/instagram/callback'
+      preLoaderRoute: typeof ApiPublicInstagramCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAgentRoute: typeof AuthenticatedAgentRoute
   AuthenticatedBrowserTestRoute: typeof AuthenticatedBrowserTestRoute
+  AuthenticatedCalendarRoute: typeof AuthenticatedCalendarRoute
+  AuthenticatedIntegrationsRoute: typeof AuthenticatedIntegrationsRoute
+  AuthenticatedMediaRoute: typeof AuthenticatedMediaRoute
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
   AuthenticatedTasksRoute: typeof AuthenticatedTasksRoute
 }
@@ -258,6 +361,9 @@ interface AuthenticatedRouteRouteChildren {
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAgentRoute: AuthenticatedAgentRoute,
   AuthenticatedBrowserTestRoute: AuthenticatedBrowserTestRoute,
+  AuthenticatedCalendarRoute: AuthenticatedCalendarRoute,
+  AuthenticatedIntegrationsRoute: AuthenticatedIntegrationsRoute,
+  AuthenticatedMediaRoute: AuthenticatedMediaRoute,
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
   AuthenticatedTasksRoute: AuthenticatedTasksRoute,
 }
@@ -269,10 +375,12 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
+  ApiPublicCronInstagramSchedulerRoute: ApiPublicCronInstagramSchedulerRoute,
   ApiPublicExtensionMediaRoute: ApiPublicExtensionMediaRoute,
   ApiPublicExtensionPairRoute: ApiPublicExtensionPairRoute,
   ApiPublicExtensionResultRoute: ApiPublicExtensionResultRoute,
   ApiPublicExtensionSyncRoute: ApiPublicExtensionSyncRoute,
+  ApiPublicInstagramCallbackRoute: ApiPublicInstagramCallbackRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

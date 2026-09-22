@@ -9,6 +9,7 @@ import {
   Mail,
   Menu,
   MonitorSmartphone,
+  Plug,
   Settings as SettingsIcon,
   Users,
   LogOut,
@@ -19,15 +20,16 @@ import { cn } from "@/lib/utils";
 const NAV = [
   { to: "/agent", label: "Agent Chat", icon: Bot, ready: true },
   { to: "/tasks", label: "Tasks", icon: ListChecks, ready: true },
+  { to: "/media", label: "Media Library", icon: Images, ready: true },
+  { to: "/calendar", label: "Calendar", icon: CalendarDays, ready: true },
+  { to: "/integrations", label: "Integrations", icon: Plug, ready: true },
   { to: "/browser-test", label: "Test browser", icon: MonitorSmartphone, ready: true },
   { to: "/settings", label: "Settings", icon: SettingsIcon, ready: true },
 ] as const;
 
 const SOON = [
-  { label: "Media Library", icon: Images },
   { label: "Leads", icon: Users },
   { label: "Campaigns", icon: Mail },
-  { label: "Calendar", icon: CalendarDays },
 ] as const;
 
 export function AppShell({ children }: { children: ReactNode }) {
