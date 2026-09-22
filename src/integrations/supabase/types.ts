@@ -54,10 +54,13 @@ export type Database = {
           allow_clipboard: boolean
           auto_approve: boolean
           daily_email_limit: number
+          daily_post_limit: number
           domain_whitelist: string[]
+          image_provider: string
           kill_switch: boolean
           max_steps: number
           model: string
+          timezone: string
           updated_at: string
           user_id: string
         }
@@ -65,10 +68,13 @@ export type Database = {
           allow_clipboard?: boolean
           auto_approve?: boolean
           daily_email_limit?: number
+          daily_post_limit?: number
           domain_whitelist?: string[]
+          image_provider?: string
           kill_switch?: boolean
           max_steps?: number
           model?: string
+          timezone?: string
           updated_at?: string
           user_id: string
         }
@@ -76,10 +82,13 @@ export type Database = {
           allow_clipboard?: boolean
           auto_approve?: boolean
           daily_email_limit?: number
+          daily_post_limit?: number
           domain_whitelist?: string[]
+          image_provider?: string
           kill_switch?: boolean
           max_steps?: number
           model?: string
+          timezone?: string
           updated_at?: string
           user_id?: string
         }
@@ -239,36 +248,126 @@ export type Database = {
         }
         Relationships: []
       }
-      media_assets: {
+      instagram_accounts: {
+        Row: {
+          account_type: string | null
+          connected_at: string
+          ig_user_id: string
+          needs_reconnect: boolean
+          profile_picture_url: string | null
+          token_expires_at: string | null
+          updated_at: string
+          user_id: string
+          username: string | null
+        }
+        Insert: {
+          account_type?: string | null
+          connected_at?: string
+          ig_user_id: string
+          needs_reconnect?: boolean
+          profile_picture_url?: string | null
+          token_expires_at?: string | null
+          updated_at?: string
+          user_id: string
+          username?: string | null
+        }
+        Update: {
+          account_type?: string | null
+          connected_at?: string
+          ig_user_id?: string
+          needs_reconnect?: boolean
+          profile_picture_url?: string | null
+          token_expires_at?: string | null
+          updated_at?: string
+          user_id?: string
+          username?: string | null
+        }
+        Relationships: []
+      }
+      instagram_oauth_states: {
         Row: {
           created_at: string
-          id: string
-          kind: string
-          prompt: string | null
-          source: string | null
-          storage_path: string
-          task_id: string | null
+          state: string
           user_id: string
         }
         Insert: {
           created_at?: string
-          id?: string
-          kind?: string
-          prompt?: string | null
-          source?: string | null
-          storage_path: string
-          task_id?: string | null
+          state: string
           user_id: string
         }
         Update: {
           created_at?: string
+          state?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      instagram_tokens: {
+        Row: {
+          access_token: string
+          expires_at: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          access_token: string
+          expires_at?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          access_token?: string
+          expires_at?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      media_assets: {
+        Row: {
+          alt_text: string | null
+          created_at: string
+          height: number | null
+          id: string
+          kind: string
+          mime: string | null
+          prompt: string | null
+          source: string | null
+          storage_path: string
+          tags: string[]
+          task_id: string | null
+          user_id: string
+          width: number | null
+        }
+        Insert: {
+          alt_text?: string | null
+          created_at?: string
+          height?: number | null
           id?: string
           kind?: string
+          mime?: string | null
+          prompt?: string | null
+          source?: string | null
+          storage_path: string
+          tags?: string[]
+          task_id?: string | null
+          user_id: string
+          width?: number | null
+        }
+        Update: {
+          alt_text?: string | null
+          created_at?: string
+          height?: number | null
+          id?: string
+          kind?: string
+          mime?: string | null
           prompt?: string | null
           source?: string | null
           storage_path?: string
+          tags?: string[]
           task_id?: string | null
           user_id?: string
+          width?: number | null
         }
         Relationships: [
           {
@@ -279,6 +378,51 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      post_insights: {
+        Row: {
+          caption: string | null
+          comments: number | null
+          fetched_at: string
+          id: string
+          impressions: number | null
+          instagram_media_id: string
+          likes: number | null
+          media_type: string | null
+          permalink: string | null
+          posted_at: string | null
+          reach: number | null
+          user_id: string
+        }
+        Insert: {
+          caption?: string | null
+          comments?: number | null
+          fetched_at?: string
+          id?: string
+          impressions?: number | null
+          instagram_media_id: string
+          likes?: number | null
+          media_type?: string | null
+          permalink?: string | null
+          posted_at?: string | null
+          reach?: number | null
+          user_id: string
+        }
+        Update: {
+          caption?: string | null
+          comments?: number | null
+          fetched_at?: string
+          id?: string
+          impressions?: number | null
+          instagram_media_id?: string
+          likes?: number | null
+          media_type?: string | null
+          permalink?: string | null
+          posted_at?: string | null
+          reach?: number | null
+          user_id?: string
+        }
+        Relationships: []
       }
       profiles: {
         Row: {
@@ -300,6 +444,83 @@ export type Database = {
           id?: string
         }
         Relationships: []
+      }
+      scheduled_posts: {
+        Row: {
+          alt_text: string | null
+          approved_at: string | null
+          approved_by: string | null
+          attempts: number
+          caption: string | null
+          created_at: string
+          error: string | null
+          hashtags: string | null
+          id: string
+          instagram_media_id: string | null
+          media_ids: string[]
+          permalink: string | null
+          published_at: string | null
+          scheduled_for: string | null
+          status: string
+          task_id: string | null
+          timezone: string
+          type: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          alt_text?: string | null
+          approved_at?: string | null
+          approved_by?: string | null
+          attempts?: number
+          caption?: string | null
+          created_at?: string
+          error?: string | null
+          hashtags?: string | null
+          id?: string
+          instagram_media_id?: string | null
+          media_ids?: string[]
+          permalink?: string | null
+          published_at?: string | null
+          scheduled_for?: string | null
+          status?: string
+          task_id?: string | null
+          timezone?: string
+          type?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          alt_text?: string | null
+          approved_at?: string | null
+          approved_by?: string | null
+          attempts?: number
+          caption?: string | null
+          created_at?: string
+          error?: string | null
+          hashtags?: string | null
+          id?: string
+          instagram_media_id?: string | null
+          media_ids?: string[]
+          permalink?: string | null
+          published_at?: string | null
+          scheduled_for?: string | null
+          status?: string
+          task_id?: string | null
+          timezone?: string
+          type?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "scheduled_posts_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       task_steps: {
         Row: {
