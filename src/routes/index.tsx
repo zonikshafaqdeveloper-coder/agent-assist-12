@@ -70,6 +70,11 @@ function Landing() {
           <Button asChild size="lg">
             <Link to="/auth">Start a task</Link>
           </Button>
+          <Button asChild size="lg" variant="outline">
+            <a href="/autopilot-browser-bridge.zip" download>
+              Install Chrome extension
+            </a>
+          </Button>
         </div>
       </section>
 

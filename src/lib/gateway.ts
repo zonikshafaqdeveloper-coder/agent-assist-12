@@ -105,7 +105,7 @@ export async function generateWithLovable(args: {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${key()}`,
+      "Lovable-API-Key": key(),
       "X-Lovable-AIG-SDK": "fetch",
     },
     body: JSON.stringify({

@@ -95,9 +95,10 @@ async function providerChain(
     add.openai();
     add.gemini();
   } else {
-    add.openai();
-    add.gemini();
+    // Auto: free built-in Lovable AI first, then any personal keys.
     add.builtin();
+    add.gemini();
+    add.openai();
   }
 
   const notes: string[] = [];

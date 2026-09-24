@@ -13,6 +13,7 @@ import {
   Settings as SettingsIcon,
   Users,
   LogOut,
+  Download,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
@@ -92,9 +93,17 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
         </div>
 
+        <a
+          href="/autopilot-browser-bridge.zip"
+          download
+          className="mt-auto flex items-center gap-3 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
+        >
+          <Download className="size-4" />
+          Install extension
+        </a>
         <button
           onClick={signOut}
-          className="mt-auto flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+          className="mt-2 flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
         >
           <LogOut className="size-4" />
           Sign out
