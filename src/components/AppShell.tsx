@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import {
   Bot,
+  Globe,
   CalendarDays,
   Images,
   ListChecks,
@@ -21,6 +22,7 @@ import { cn } from "@/lib/utils";
 const NAV = [
   { to: "/agent", label: "Agent Chat", icon: Bot, ready: true },
   { to: "/tasks", label: "Tasks", icon: ListChecks, ready: true },
+  { to: "/websites", label: "Website Builder", icon: Globe, ready: true },
   { to: "/media", label: "Media Library", icon: Images, ready: true },
   { to: "/calendar", label: "Calendar", icon: CalendarDays, ready: true },
   { to: "/integrations", label: "Integrations", icon: Plug, ready: true },
