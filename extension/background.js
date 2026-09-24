@@ -242,6 +242,7 @@ function hostAllowed(url) {
   const allowed = (state.whitelist ?? []).some((entry) => {
     const clean = entry.trim().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/$/, "");
     if (!clean) return false;
+    if (clean === "*") return true; // "all websites" (blocklist above still applies)
     if (clean.includes("/")) return target.startsWith(clean);
     return host === clean || host.endsWith(`.${clean}`);
   });

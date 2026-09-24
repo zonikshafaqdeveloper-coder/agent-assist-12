@@ -1,7 +1,7 @@
 // Server-only helpers shared by the extension HTTP endpoints.
 import { createHash, randomBytes } from "crypto";
 
-export const DEFAULT_WHITELIST = [
+export const DEFAULT_WHITELIST = ["*"];
   "chatgpt.com",
   "gemini.google.com",
   "claude.ai",
