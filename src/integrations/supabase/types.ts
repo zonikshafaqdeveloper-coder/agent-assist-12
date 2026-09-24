@@ -617,6 +617,45 @@ export type Database = {
         }
         Relationships: []
       }
+      websites: {
+        Row: {
+          created_at: string
+          error: string | null
+          html: string | null
+          id: string
+          prd: string | null
+          status: string
+          title: string | null
+          topic: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          error?: string | null
+          html?: string | null
+          id?: string
+          prd?: string | null
+          status?: string
+          title?: string | null
+          topic: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          error?: string | null
+          html?: string | null
+          id?: string
+          prd?: string | null
+          status?: string
+          title?: string | null
+          topic?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
