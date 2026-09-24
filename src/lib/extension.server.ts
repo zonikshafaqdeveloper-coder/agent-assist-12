@@ -1,16 +1,8 @@
 // Server-only helpers shared by the extension HTTP endpoints.
 import { createHash, randomBytes } from "crypto";
 
+// "*" = every website (banking/payment/password pages stay blocked in the extension).
 export const DEFAULT_WHITELIST = ["*"];
-  "chatgpt.com",
-  "gemini.google.com",
-  "claude.ai",
-  "instagram.com",
-  "mail.google.com",
-  "google.com/maps",
-  "facebook.com",
-  "justdial.com",
-];
 
 export function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
