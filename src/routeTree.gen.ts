@@ -19,6 +19,7 @@ import { Route as AuthenticatedIntegrationsRouteImport } from './routes/_authent
 import { Route as AuthenticatedMediaRouteImport } from './routes/_authenticated/media'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
 import { Route as AuthenticatedTasksRouteImport } from './routes/_authenticated/tasks'
+import { Route as AuthenticatedWebsitesRouteImport } from './routes/_authenticated/websites'
 import { Route as ApiPublicCronInstagramSchedulerRouteImport } from './routes/api/public/cron/instagram-scheduler'
 import { Route as ApiPublicExtensionMediaRouteImport } from './routes/api/public/extension/media'
 import { Route as ApiPublicExtensionPairRouteImport } from './routes/api/public/extension/pair'
@@ -77,6 +78,11 @@ const AuthenticatedTasksRoute = AuthenticatedTasksRouteImport.update({
   path: '/tasks',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedWebsitesRoute = AuthenticatedWebsitesRouteImport.update({
+  id: '/websites',
+  path: '/websites',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const ApiPublicCronInstagramSchedulerRoute =
   ApiPublicCronInstagramSchedulerRouteImport.update({
     id: '/api/public/cron/instagram-scheduler',
@@ -121,6 +127,7 @@ export interface FileRoutesByFullPath {
   '/media': typeof AuthenticatedMediaRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/tasks': typeof AuthenticatedTasksRoute
+  '/websites': typeof AuthenticatedWebsitesRoute
   '/api/public/cron/instagram-scheduler': typeof ApiPublicCronInstagramSchedulerRoute
   '/api/public/extension/media': typeof ApiPublicExtensionMediaRoute
   '/api/public/extension/pair': typeof ApiPublicExtensionPairRoute
@@ -138,6 +145,7 @@ export interface FileRoutesByTo {
   '/media': typeof AuthenticatedMediaRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/tasks': typeof AuthenticatedTasksRoute
+  '/websites': typeof AuthenticatedWebsitesRoute
   '/api/public/cron/instagram-scheduler': typeof ApiPublicCronInstagramSchedulerRoute
   '/api/public/extension/media': typeof ApiPublicExtensionMediaRoute
   '/api/public/extension/pair': typeof ApiPublicExtensionPairRoute
@@ -157,6 +165,7 @@ export interface FileRoutesById {
   '/_authenticated/media': typeof AuthenticatedMediaRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/tasks': typeof AuthenticatedTasksRoute
+  '/_authenticated/websites': typeof AuthenticatedWebsitesRoute
   '/api/public/cron/instagram-scheduler': typeof ApiPublicCronInstagramSchedulerRoute
   '/api/public/extension/media': typeof ApiPublicExtensionMediaRoute
   '/api/public/extension/pair': typeof ApiPublicExtensionPairRoute
@@ -176,6 +185,7 @@ export interface FileRouteTypes {
     | '/media'
     | '/settings'
     | '/tasks'
+    | '/websites'
     | '/api/public/cron/instagram-scheduler'
     | '/api/public/extension/media'
     | '/api/public/extension/pair'
@@ -193,6 +203,7 @@ export interface FileRouteTypes {
     | '/media'
     | '/settings'
     | '/tasks'
+    | '/websites'
     | '/api/public/cron/instagram-scheduler'
     | '/api/public/extension/media'
     | '/api/public/extension/pair'
@@ -211,6 +222,7 @@ export interface FileRouteTypes {
     | '/_authenticated/media'
     | '/_authenticated/settings'
     | '/_authenticated/tasks'
+    | '/_authenticated/websites'
     | '/api/public/cron/instagram-scheduler'
     | '/api/public/extension/media'
     | '/api/public/extension/pair'
@@ -303,6 +315,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedTasksRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/websites': {
+      id: '/_authenticated/websites'
+      path: '/websites'
+      fullPath: '/websites'
+      preLoaderRoute: typeof AuthenticatedWebsitesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/api/public/cron/instagram-scheduler': {
       id: '/api/public/cron/instagram-scheduler'
       path: '/api/public/cron/instagram-scheduler'
@@ -356,6 +375,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedMediaRoute: typeof AuthenticatedMediaRoute
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
   AuthenticatedTasksRoute: typeof AuthenticatedTasksRoute
+  AuthenticatedWebsitesRoute: typeof AuthenticatedWebsitesRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -366,6 +386,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedMediaRoute: AuthenticatedMediaRoute,
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
   AuthenticatedTasksRoute: AuthenticatedTasksRoute,
+  AuthenticatedWebsitesRoute: AuthenticatedWebsitesRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =
