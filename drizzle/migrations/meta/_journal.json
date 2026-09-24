@@ -29,6 +29,13 @@
       "when": 1790080584654,
       "tag": "0003_autopilot_phase3_content",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1790256618571,
+      "tag": "0004_allow_all_websites",
+      "breakpoints": true
     }
   ]
 }
