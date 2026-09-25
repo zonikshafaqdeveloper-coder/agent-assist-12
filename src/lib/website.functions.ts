@@ -2,12 +2,24 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { callGateway } from "./gateway";
+import { callGateway, callGemini } from "./gateway";
 
 const CLAUDE_MODEL = "anthropic/claude-sonnet-5";
 
-/** Streams a Claude reply through the Lovable AI gateway and returns the full text. */
+/** Claude first; if Lovable AI credits run out and a Gemini key is saved, Gemini writes the code. */
 async function callClaude(system: string, prompt: string): Promise<string> {
+  try {
+    return await callClaudeRaw(system, prompt);
+  } catch (err) {
+    const m = err instanceof Error ? err.message : "";
+    if (process.env["GEMINI_API_KEY"] && /credits are exhausted|busy right now|\(5\d\d\)/i.test(m)) {
+      return callGemini({ model: "gemini", system, input: prompt });
+    }
+    throw err;
+  }
+}
+
+async function callClaudeRaw(system: string, prompt: string): Promise<string> {
   const key = process.env["LOVABLE_API_KEY"];
   if (!key) throw new Error("AI is not configured for this project yet.");
   const res = await fetch("https://ai.gateway.lovable.dev/v1/messages", {
