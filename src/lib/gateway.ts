@@ -12,13 +12,69 @@ function key(): string {
   return value;
 }
 
-/** Streaming text/JSON call. The stream is consumed here; final text returned. */
-export async function callGateway(options: {
+type TextCall = {
   model: string;
   system: string;
   input: string;
   schema?: { name: string; schema: JsonSchema };
-}): Promise<string> {
+};
+
+/** True when the error means Lovable AI can't serve right now (credits / busy). */
+function shouldFallback(err: unknown): boolean {
+  const m = err instanceof Error ? err.message : String(err);
+  return /credits are exhausted|busy right now|\(402\)|\(429\)|\(5\d\d\)/i.test(m);
+}
+
+/** The user's own Google AI Studio key (free tier). Text/JSON generation. */
+export async function callGemini(options: TextCall): Promise<string> {
+  const apiKey = process.env["GEMINI_API_KEY"];
+  if (!apiKey) throw new Error("No Gemini key saved.");
+  const system = options.schema
+    ? `${options.system}\n\nReply ONLY with valid JSON (no markdown fences) matching this JSON Schema:\n${JSON.stringify(options.schema.schema)}`
+    : options.system;
+  const generationConfig: Record<string, unknown> = {};
+  if (options.schema) generationConfig["responseMimeType"] = "application/json";
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: "user", parts: [{ text: options.input }] }],
+        generationConfig,
+      }),
+    },
+  );
+  if (!res.ok) {
+    const detail = await res.text();
+    if (res.status === 400 && /API key/i.test(detail)) throw new Error("Your Gemini key is invalid. Save a correct key.");
+    if (res.status === 429) throw new Error("Gemini free limit reached for now. Try again in a minute.");
+    throw new Error(`Gemini request failed (${res.status}): ${detail.slice(0, 300)}`);
+  }
+  const json = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  let text = (json.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("").trim();
+  if (options.schema) text = text.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
+  if (!text) throw new Error("Gemini returned an empty reply.");
+  return text;
+}
+
+/** Lovable AI first; if credits run out / busy and a Gemini key is saved, Gemini takes over. */
+export async function callGateway(options: TextCall): Promise<string> {
+  try {
+    return await callLovable(options);
+  } catch (err) {
+    if (process.env["GEMINI_API_KEY"] && shouldFallback(err)) {
+      console.warn("Lovable AI unavailable, falling back to Gemini");
+      return callGemini(options);
+    }
+    throw err;
+  }
+}
+
+async function callLovable(options: TextCall): Promise<string> {
   const body: Record<string, unknown> = {
     model: options.model,
     instructions: options.system,
