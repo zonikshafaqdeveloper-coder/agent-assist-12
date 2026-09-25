@@ -133,9 +133,15 @@ const PLAN_SCHEMA: JsonSchema = {
   },
 };
 
-const CAPABILITIES = `Capabilities available RIGHT NOW: reasoning, write_content (captions, hashtags, emails, research write-ups, plans), and browser (controlling the user's real logged-in Chrome through the paired bridge extension: opening sites, reading pages, clicking, typing, downloading, uploading). Use the browser tool for anything on chatgpt.com, gemini.google.com, claude.ai, instagram.com, mail.google.com, google.com/maps, facebook.com or justdial.com.
-Capabilities NOT connected yet (mark the step with the matching tool, it will report as blocked): generate_image, instagram, gmail, google_maps, storage.
-Any step that publishes, sends, or emails anything MUST have needs_approval = true.`;
+const CAPABILITIES = `You are a REAL agent, not a demo. You control the user's real logged-in Chrome through the paired extension (tool "browser": open any website, search Google, read pages, click, type, scroll, download, upload). 
+RULES for choosing tools:
+- ANY step that needs live/real information from the internet (search, research, prices, news, finding businesses, checking a website, reading a page, comparing products) MUST use tool "browser" and say in detail which site/search to open, e.g. "Open google.com and search 'dentists in Panvel', read the top results". Never use reasoning/write_content to invent facts that should be looked up.
+- Anything on Gmail, Google Maps, Instagram, ChatGPT, Gemini, Claude, Facebook, JustDial, or any other website → tool "browser".
+- generate_image = create pictures (built-in AI). instagram = prepare an Instagram post draft for approval.
+- write_content = write final text (captions, emails, reports) using results gathered by earlier browser steps.
+- reasoning = only pure thinking/summarising with no outside info.
+Most real-world tasks should start with one or more browser steps. Do exactly what the user asked — no extra fake steps.
+Any step that publishes, sends, posts, submits or emails anything MUST have needs_approval = true.`;
 
 async function loadContext(
   supabase: { from: (t: string) => any },
@@ -234,10 +240,9 @@ export const createTaskWithPlan = createServerFn({ method: "POST" })
     return { taskId: task.id as string };
   });
 
-const BLOCKED: Record<string, string> = {
-  gmail: "Gmail is not connected yet (phase 4).",
-  google_maps: "The lead finder is not connected yet (phase 5).",
-};
+// Gmail / Google Maps run through the real browser until their APIs are connected.
+const BLOCKED: Record<string, string> = {};
+const BROWSER_TOOLS = new Set(["browser", "gmail", "google_maps"]);
 
 export const executeStep = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -301,7 +306,7 @@ export const executeStep = createServerFn({ method: "POST" })
       .join("\n");
 
     // Browser steps run the vision loop against the paired Chrome extension.
-    if (step.tool === "browser") {
+    if (BROWSER_TOOLS.has(step.tool as string)) {
       const loop = await runVisionLoop({
         supabase,
         userId,
