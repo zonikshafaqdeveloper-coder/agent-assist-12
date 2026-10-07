@@ -151,6 +151,7 @@ export async function generateAndStore(args: {
     prompt,
     count,
     preset.api,
+    args.userId,
   );
 
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
