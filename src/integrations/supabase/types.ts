@@ -94,6 +94,39 @@ export type Database = {
         }
         Relationships: []
       }
+      ai_keys: {
+        Row: {
+          api_key: string
+          created_at: string
+          id: string
+          label: string | null
+          last_error: string | null
+          last4: string
+          provider: string
+          user_id: string
+        }
+        Insert: {
+          api_key: string
+          created_at?: string
+          id?: string
+          label?: string | null
+          last_error?: string | null
+          last4: string
+          provider?: string
+          user_id: string
+        }
+        Update: {
+          api_key?: string
+          created_at?: string
+          id?: string
+          label?: string | null
+          last_error?: string | null
+          last4?: string
+          provider?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       brand_profiles: {
         Row: {
           business_name: string | null
