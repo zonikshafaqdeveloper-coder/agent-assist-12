@@ -84,6 +84,7 @@ export async function writeCaptionFor(args: {
 
   const language = args.language ?? brand?.language ?? "English";
   const raw = await callGateway({
+    userId: args.userId,
     model: args.model,
     system:
       `You write Instagram captions. Language: ${language} (Hinglish means Hindi written in Latin script mixed with English). ` +

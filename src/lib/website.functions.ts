@@ -2,18 +2,18 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { callGateway, callGemini } from "./gateway";
+import { callGateway, callGemini, geminiKeyPool } from "./gateway";
 
 const CLAUDE_MODEL = "anthropic/claude-sonnet-5";
 
 /** Claude first; if Lovable AI credits run out and a Gemini key is saved, Gemini writes the code. */
-async function callClaude(system: string, prompt: string): Promise<string> {
+async function callClaude(system: string, prompt: string, userId?: string): Promise<string> {
   try {
     return await callClaudeRaw(system, prompt);
   } catch (err) {
     const m = err instanceof Error ? err.message : "";
-    if (process.env["GEMINI_API_KEY"] && /credits are exhausted|busy right now|\(5\d\d\)/i.test(m)) {
-      return callGemini({ model: "gemini", system, input: prompt });
+    if (/credits are exhausted|busy right now|\(5\d\d\)/i.test(m) && (await geminiKeyPool(userId)).length) {
+      return callGemini({ model: "gemini", system, input: prompt, ...(userId ? { userId } : {}) });
     }
     throw err;
   }
@@ -114,6 +114,7 @@ export const writePrd = createServerFn({ method: "POST" })
     const { data: brand } = await sb.from("brand_profiles").select("*").eq("user_id", context.userId).maybeSingle();
     try {
       const prd = await callGateway({
+        userId: context.userId,
         model: "openai/gpt-6-astra",
         system:
           "You are a senior product manager and web designer. Research the topic in your head and write a clear, complete PRD for a one-page marketing/info website. Include: Title line (first line as '# Title'), goal and audience, sections in order with the exact real copy for each (headlines, text, list items, FAQs), visual direction (color palette hex, fonts from Google Fonts, mood), interactions (mobile menu, smooth scroll, contact form that shows a thank-you message), and SEO title/description. Markdown only, under 1200 words. Never invent fake reviews with real names.",
@@ -142,6 +143,7 @@ export const buildWebsite = createServerFn({ method: "POST" })
       const raw = await callClaude(
         "You are an expert front-end engineer. Build the website described in the PRD as ONE complete, self-contained index.html: semantic HTML, all CSS in a <style> tag, all JS in a <script> tag, Google Fonts via <link>, fully responsive, polished modern design following the PRD's visual direction, accessible. Images: use https://images.unsplash.com/ or https://picsum.photos URLs. No external JS frameworks. Output only the HTML inside a single ```html code block.",
         `PRD:\n\n${prd}`,
+        context.userId,
       );
       const html = extractHtml(raw);
       await setRow(sb, data.id, { html, status: "done", error: null });

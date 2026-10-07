@@ -8,3 +8,4 @@
 > Commits you push to the connected branch sync back to Lovable and show up in
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
+- Gemini fallback keys live in public.ai_keys (api_key column not selectable by clients); server reads them via geminiKeyPool(userId) and tries each in order — so users can add unlimited free keys without exposing them.

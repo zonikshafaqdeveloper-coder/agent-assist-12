@@ -5,6 +5,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import {
   callGateway,
   generateWithGemini,
+  geminiKeyPool,
   generateWithLovable,
   generateWithOpenAI,
   type GeneratedImage,
@@ -43,6 +44,7 @@ export async function enhancePrompt(args: {
 }): Promise<string> {
   const brand = await brandLine(args.supabase, args.userId);
   const detailed = await callGateway({
+    userId: args.userId,
     model: args.model,
     system:
       "You write prompts for an image generator. Turn the request into ONE detailed prompt: subject, composition, lighting, colour palette, mood, camera/lens or illustration style, background. " +
@@ -60,9 +62,10 @@ async function providerChain(
   prompt: string,
   count: number,
   size: string,
+  userId?: string,
 ): Promise<{ images: GeneratedImage[]; provider: string; notes: string[] }> {
   const openaiKey = process.env["OPENAI_API_KEY"];
-  const geminiKey = process.env["GEMINI_API_KEY"];
+  const geminiKeys = await geminiKeyPool(userId);
 
   const attempts: Array<{ name: string; run: () => Promise<GeneratedImage[]> }> = [];
   const add = {
@@ -73,11 +76,12 @@ async function providerChain(
         run: () => generateWithOpenAI({ apiKey: openaiKey, prompt, count, size }),
       }),
     gemini: () =>
-      geminiKey &&
-      attempts.push({
-        name: "your Gemini key",
-        run: () => generateWithGemini({ apiKey: geminiKey, prompt, count }),
-      }),
+      geminiKeys.forEach((apiKey, i) =>
+        attempts.push({
+          name: `your Gemini key ${i + 1}`,
+          run: () => generateWithGemini({ apiKey, prompt, count }),
+        }),
+      ),
     builtin: () =>
       attempts.push({ name: "built-in engine", run: () => generateWithLovable({ prompt, count, size }) }),
   };
@@ -147,6 +151,7 @@ export async function generateAndStore(args: {
     prompt,
     count,
     preset.api,
+    args.userId,
   );
 
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");

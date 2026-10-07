@@ -19,12 +19,11 @@ export async function send_prompt(args, api) {
   const box = promptBox();
   if (!box) throw new Error("prompt box not found — Claude UI may have changed");
   box.setAttribute("data-agent-ref", "9001");
-  await api.type({ ref: 9001, text: args.text ?? "", clear_first: true });
-  const send =
-    document.querySelector('button[aria-label*="Send" i]') ?? document.querySelector('button[type="submit"]');
-  if (send) send.click();
-  else api.pressKey({ ref: 9001, key: "Enter" });
-  return { sent: true };
+  return fillAndSend(box, String(args.text ?? ""), () =>
+    document.querySelector('button[aria-label="Send message" i]') ??
+    document.querySelector('button[aria-label*="Send" i]') ??
+    [...document.querySelectorAll("fieldset button, form button")].filter((b) => b.querySelector("svg")).pop() ??
+    null, api);
 }
 
 export async function wait_until_response_complete(args, api) {
@@ -70,3 +69,61 @@ export default {
   get_generated_images,
   download_generated_image,
 };
+
+// Robust send: put the text in, wait until the Send button is enabled, click it,
+// and fall back to a real Enter keypress. Verifies the box emptied afterwards.
+async function fillAndSend(box, text, findSend, api) {
+  box.focus();
+  const res = await api.type({ ref: 9001, text, clear_first: true });
+  const current = () => (box.isContentEditable ? box.innerText : box.value) ?? "";
+  if (res?.needs_cdp || !current().includes(text.slice(0, 8))) {
+    // Fallback: insert the whole text at once (works for ProseMirror / Quill).
+    box.focus();
+    if (box.isContentEditable) {
+      document.execCommand("selectAll", false);
+      document.execCommand("insertText", false, text);
+      if (!current().includes(text.slice(0, 8))) {
+        const dt = new DataTransfer();
+        dt.setData("text/plain", text);
+        box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+      }
+    } else {
+      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value")?.set;
+      setter ? setter.call(box, text) : (box.value = text);
+    }
+    box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+  }
+  if (!current().trim()) throw new Error("could not type the prompt into the box");
+
+  // Wait up to 8s for the send button to become clickable.
+  let send = null;
+  for (let i = 0; i < 40; i++) {
+    send = findSend();
+    if (send && !send.disabled && send.getAttribute("aria-disabled") !== "true") break;
+    send = null;
+    await api.sleep(200);
+  }
+  if (send) {
+    send.scrollIntoView({ block: "center" });
+    for (const kind of ["pointerdown", "mousedown", "pointerup", "mouseup"]) {
+      send.dispatchEvent(new MouseEvent(kind, { bubbles: true, cancelable: true, view: window }));
+    }
+    send.click();
+  } else {
+    box.focus();
+    for (const kind of ["keydown", "keypress", "keyup"]) {
+      box.dispatchEvent(
+        new KeyboardEvent(kind, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }),
+      );
+    }
+  }
+  // Confirm it actually went: the box should clear.
+  for (let i = 0; i < 25; i++) {
+    await api.sleep(200);
+    if (!current().trim()) return { sent: true, via: send ? "button" : "enter" };
+  }
+  if (send) send.click();
+  await api.sleep(800);
+  if (!current().trim()) return { sent: true, via: "button-retry" };
+  throw new Error("prompt typed but Send did not go through — Send button not found or disabled");
+}

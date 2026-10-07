@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 import { ExtensionCard } from "@/components/ExtensionCard";
 import { InstagramCard } from "@/components/InstagramCard";
+import { GeminiKeysCard } from "@/components/GeminiKeysCard";
 
 export const Route = createFileRoute("/_authenticated/integrations")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -41,6 +42,7 @@ function IntegrationsPage() {
       </p>
 
       <div className="mt-6 space-y-4">
+        <GeminiKeysCard />
         <InstagramCard />
         <ExtensionCard />
 
