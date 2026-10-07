@@ -45,7 +45,10 @@ export function GeminiKeysCard() {
       last4: value.slice(-4),
     });
     setSaving(false);
-    if (error) return toast.error(error.message);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
     setKey("");
     setLabel("");
     toast.success("Gemini key saved.");
@@ -54,7 +57,10 @@ export function GeminiKeysCard() {
 
   async function remove(id: string) {
     const { error } = await supabase.from("ai_keys").delete().eq("id", id);
-    if (error) return toast.error(error.message);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
     qc.invalidateQueries({ queryKey: ["gemini-keys"] });
   }
 
