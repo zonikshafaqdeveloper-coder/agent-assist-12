@@ -17,7 +17,36 @@ type TextCall = {
   system: string;
   input: string;
   schema?: { name: string; schema: JsonSchema };
+  /** When set, the user's saved Gemini keys are used as fallback. */
+  userId?: string;
 };
+
+/** All Gemini keys to try, in order: the user's saved keys, then the project key. */
+export async function geminiKeyPool(userId?: string): Promise<string[]> {
+  const keys: string[] = [];
+  if (userId) {
+    try {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const { data } = await supabaseAdmin
+        .from("ai_keys")
+        .select("api_key")
+        .eq("user_id", userId)
+        .eq("provider", "gemini")
+        .order("created_at", { ascending: true });
+      for (const row of data ?? []) if (row.api_key) keys.push(row.api_key.trim());
+    } catch (err) {
+      console.warn("Could not load saved Gemini keys", err instanceof Error ? err.message : "");
+    }
+  }
+  const env = process.env["GEMINI_API_KEY"];
+  if (env) keys.push(env.trim());
+  return [...new Set(keys.filter(Boolean))];
+}
+
+/** Errors where trying the next key makes sense (limit hit, bad/blocked key). */
+function nextKeyWorthTrying(m: string): boolean {
+  return /\(429\)|\(403\)|\(400\)|\(401\)|limit|invalid|quota|\(5\d\d\)/i.test(m);
+}
 
 /** True when the error means Lovable AI can't serve right now (credits / busy). */
 function shouldFallback(err: unknown): boolean {
@@ -27,18 +56,32 @@ function shouldFallback(err: unknown): boolean {
 
 /** The user's own Google AI Studio key (free tier). Text/JSON generation. */
 export async function callGemini(options: TextCall): Promise<string> {
-  const apiKey = process.env["GEMINI_API_KEY"];
-  if (!apiKey) throw new Error("No Gemini key saved.");
+  const keys = await geminiKeyPool(options.userId);
+  if (!keys.length) throw new Error("No Gemini key saved.");
+  const errors: string[] = [];
+  for (const [i, apiKey] of keys.entries()) {
+    try {
+      return await callGeminiWithKey(options, apiKey);
+    } catch (err) {
+      const m = err instanceof Error ? err.message : String(err);
+      errors.push(`key ${i + 1}: ${m.slice(0, 120)}`);
+      if (!nextKeyWorthTrying(m)) break;
+    }
+  }
+  throw new Error(`All Gemini keys failed. ${errors.join(" | ")}`);
+}
+
+async function callGeminiWithKey(options: TextCall, apiKey: string): Promise<string> {
   const system = options.schema
     ? `${options.system}\n\nReply ONLY with valid JSON (no markdown fences) matching this JSON Schema:\n${JSON.stringify(options.schema.schema)}`
     : options.system;
   const generationConfig: Record<string, unknown> = {};
   if (options.schema) generationConfig["responseMimeType"] = "application/json";
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: "user", parts: [{ text: options.input }] }],
@@ -48,8 +91,8 @@ export async function callGemini(options: TextCall): Promise<string> {
   );
   if (!res.ok) {
     const detail = await res.text();
-    if (res.status === 400 && /API key/i.test(detail)) throw new Error("Your Gemini key is invalid. Save a correct key.");
-    if (res.status === 429) throw new Error("Gemini free limit reached for now. Try again in a minute.");
+    if (res.status === 400 && /API key/i.test(detail)) throw new Error("Gemini key invalid (400).");
+    if (res.status === 429) throw new Error("Gemini free limit reached (429).");
     throw new Error(`Gemini request failed (${res.status}): ${detail.slice(0, 300)}`);
   }
   const json = (await res.json()) as {
@@ -66,9 +109,12 @@ export async function callGateway(options: TextCall): Promise<string> {
   try {
     return await callLovable(options);
   } catch (err) {
-    if (process.env["GEMINI_API_KEY"] && shouldFallback(err)) {
-      console.warn("Lovable AI unavailable, falling back to Gemini");
-      return callGemini(options);
+    if (shouldFallback(err)) {
+      const keys = await geminiKeyPool(options.userId);
+      if (keys.length) {
+        console.warn("Lovable AI unavailable, falling back to Gemini");
+        return callGemini(options);
+      }
     }
     throw err;
   }
@@ -228,10 +274,10 @@ export async function generateWithGemini(args: {
   const out: GeneratedImage[] = [];
   for (let i = 0; i < args.count; i++) {
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${args.apiKey}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-goog-api-key": args.apiKey },
         body: JSON.stringify({ contents: [{ parts: [{ text: args.prompt }] }] }),
       },
     );

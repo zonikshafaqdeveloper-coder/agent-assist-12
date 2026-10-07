@@ -93,6 +93,7 @@ export const createTaskWithPlan = createServerFn({ method: "POST" })
     if (ctx.killSwitch) throw new Error("The kill switch is on. Turn it off in Settings to run tasks.");
 
     const raw = await callGateway({
+      userId,
       model: ctx.model,
       system: `You are AutoPilot Agent, a personal AI operator. Turn the user's plain-language task into a concrete, ordered plan of 2-7 steps. Keep every step a single concrete action with a short title and one-sentence detail. ${CAPABILITIES} Brand context: ${ctx.brand}`,
       input: data.prompt,
@@ -217,7 +218,7 @@ export const executeStep = createServerFn({ method: "POST" })
       const loop = await runVisionLoop({
         supabase,
         userId,
-        callGateway,
+        callGateway: (o) => callGateway({ ...o, userId }),
         model: ctx.model,
         brand: ctx.brand,
         goal: `Overall task: ${task?.prompt ?? ""}\nThis step: ${step.title}. ${step.detail ?? ""}\n\nResults so far:\n${history || "none"}`,
@@ -331,6 +332,7 @@ export const executeStep = createServerFn({ method: "POST" })
     let output: string;
     try {
       output = await callGateway({
+        userId,
         model: ctx.model,
         system: `You are AutoPilot Agent executing ONE step of a task. Produce the finished deliverable for this step only — real, usable content, no placeholders and no meta commentary. Keep it tight and formatted for reading in a panel. Brand context: ${ctx.brand}`,
         input: `Overall task: ${task?.prompt ?? ""}\n\nStep: ${step.title}\nDetail: ${step.detail ?? ""}\n\nResults so far:\n${history || "none"}`,
