@@ -372,7 +372,13 @@ const humanPause = () => new Promise((r) => setTimeout(r, 120 + Math.random() * 
 async function execute(action, params, command) {
   // --- tabs and navigation -------------------------------------------------
   if (action === "open_url" || action === "new_tab") {
-    const url = params.url ?? "about:blank";
+    let url = String(params.url ?? "about:blank").trim() || "about:blank";
+    // "google.com" or "www.x.in" → add https:// so Chrome can open it.
+    if (url !== "about:blank" && !/^[a-z][a-z0-9+.-]*:/i.test(url)) {
+      url = url.includes(".") && !url.includes(" ")
+        ? `https://${url}`
+        : `https://www.google.com/search?q=${encodeURIComponent(url)}`;
+    }
     if (url !== "about:blank") {
       const verdict = hostAllowed(url);
       if (!verdict.ok) throw new Error(`${verdict.reason}: ${url}`);
