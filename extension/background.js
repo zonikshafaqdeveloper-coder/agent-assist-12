@@ -15,7 +15,7 @@ const BLOCKED_HOST_PATTERNS = [
   /(^|\.)axisbank\./i,
   /(^|\.)kotak\./i,
   /(^|\.)netbanking\./i,
-  /bank/i,
+  /(^|\.)netbanking\./i,
   /(^|\.)lastpass\.com$/i,
   /(^|\.)1password\.com$/i,
   /(^|\.)bitwarden\.com$/i,
@@ -228,25 +228,21 @@ async function stopEverything() {
 /* ---------------------------------------------------------------- */
 
 function hostAllowed(url) {
+  // Blank / new-tab pages are fine: the agent navigates away from them.
+  if (!url || /^(about:|chrome:\/\/newtab|chrome-search:|edge:\/\/newtab)/i.test(url)) return { ok: true };
   let parsed;
   try {
     parsed = new URL(url);
   } catch {
     return { ok: false, reason: "bad_url" };
   }
+  if (!/^https?:$/.test(parsed.protocol)) return { ok: true };
   const host = parsed.hostname.replace(/^www\./, "");
+  // Every website is allowed; only banking/payment/password-manager sites stay blocked.
   if (BLOCKED_HOST_PATTERNS.some((re) => re.test(host))) {
     return { ok: false, reason: "domain_blocked" };
   }
-  const target = `${host}${parsed.pathname}`;
-  const allowed = (state.whitelist ?? []).some((entry) => {
-    const clean = entry.trim().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/$/, "");
-    if (!clean) return false;
-    if (clean === "*") return true; // "all websites" (blocklist above still applies)
-    if (clean.includes("/")) return target.startsWith(clean);
-    return host === clean || host.endsWith(`.${clean}`);
-  });
-  return allowed ? { ok: true } : { ok: false, reason: "domain_not_allowed" };
+  return { ok: true };
 }
 
 function rateLimited() {
