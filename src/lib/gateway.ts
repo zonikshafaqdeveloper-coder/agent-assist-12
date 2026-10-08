@@ -71,37 +71,69 @@ export async function callGemini(options: TextCall): Promise<string> {
   throw new Error(`All Gemini keys failed. ${errors.join(" | ")}`);
 }
 
+/** Google retires models often, and new keys can't use old ones — try these in order. */
+const GEMINI_TEXT_MODELS = [
+  "gemini-flash-latest",
+  "gemini-3.5-flash",
+  "gemini-flash-lite-latest",
+  "gemini-3.8-flash",
+  "gemini-2.5-flash",
+];
+const GEMINI_IMAGE_MODELS = [
+  "gemini-3.1-flash-image",
+  "gemini-2.5-flash-image",
+  "gemini-3.1-flash-lite-image",
+];
+
+/** Model missing / retired / overloaded / limit on this model → try the next model. */
+function nextModelWorthTrying(status: number): boolean {
+  return status === 404 || status === 429 || status === 503 || status === 500;
+}
+
 async function callGeminiWithKey(options: TextCall, apiKey: string): Promise<string> {
   const system = options.schema
     ? `${options.system}\n\nReply ONLY with valid JSON (no markdown fences) matching this JSON Schema:\n${JSON.stringify(options.schema.schema)}`
     : options.system;
   const generationConfig: Record<string, unknown> = {};
   if (options.schema) generationConfig["responseMimeType"] = "application/json";
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: "user", parts: [{ text: options.input }] }],
-        generationConfig,
-      }),
-    },
-  );
-  if (!res.ok) {
-    const detail = await res.text();
-    if (res.status === 400 && /API key/i.test(detail)) throw new Error("Gemini key invalid (400).");
-    if (res.status === 429) throw new Error("Gemini free limit reached (429).");
-    throw new Error(`Gemini request failed (${res.status}): ${detail.slice(0, 300)}`);
+  let lastError = "Gemini request failed.";
+  for (const model of GEMINI_TEXT_MODELS) {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: "user", parts: [{ text: options.input }] }],
+          generationConfig,
+        }),
+      },
+    );
+    if (!res.ok) {
+      const detail = await res.text();
+      if (res.status === 400 && /API key/i.test(detail)) throw new Error("Gemini key invalid (400).");
+      if (res.status === 401 || res.status === 403) throw new Error(`Gemini key not allowed (${res.status}).`);
+      lastError =
+        res.status === 429
+          ? "Gemini free limit reached (429)."
+          : `Gemini request failed (${res.status}): ${detail.slice(0, 200)}`;
+      if (nextModelWorthTrying(res.status)) continue;
+      throw new Error(lastError);
+    }
+    const json = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+    };
+    let text = (json.candidates?.[0]?.content?.parts ?? [])
+      .filter((p) => !p.thought)
+      .map((p) => p.text ?? "")
+      .join("")
+      .trim();
+    if (options.schema) text = text.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
+    if (text) return text;
+    lastError = "Gemini returned an empty reply.";
   }
-  const json = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  let text = (json.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("").trim();
-  if (options.schema) text = text.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
-  if (!text) throw new Error("Gemini returned an empty reply.");
-  return text;
+  throw new Error(lastError);
 }
 
 /** Lovable AI first; if credits run out / busy and a Gemini key is saved, Gemini takes over. */
