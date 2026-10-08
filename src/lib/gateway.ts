@@ -305,23 +305,35 @@ export async function generateWithGemini(args: {
 }): Promise<GeneratedImage[]> {
   const out: GeneratedImage[] = [];
   for (let i = 0; i < args.count; i++) {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": args.apiKey },
-        body: JSON.stringify({ contents: [{ parts: [{ text: args.prompt }] }] }),
-      },
-    );
-    if (!res.ok) throw new Error(`Gemini images failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
-    const json = (await res.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
-      }>;
-    };
-    const part = json.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
-    if (!part?.inlineData?.data) throw new Error("Gemini returned no image.");
-    out.push({ base64: part.inlineData.data, mime: part.inlineData.mimeType ?? "image/png" });
+    let lastError = "Gemini returned no image.";
+    let image: GeneratedImage | null = null;
+    for (const model of GEMINI_IMAGE_MODELS) {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": args.apiKey },
+          body: JSON.stringify({ contents: [{ parts: [{ text: args.prompt }] }] }),
+        },
+      );
+      if (!res.ok) {
+        lastError = `Gemini images failed (${res.status}): ${(await res.text()).slice(0, 200)}`;
+        if (nextModelWorthTrying(res.status)) continue;
+        throw new Error(lastError);
+      }
+      const json = (await res.json()) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
+        }>;
+      };
+      const part = json.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+      if (part?.inlineData?.data) {
+        image = { base64: part.inlineData.data, mime: part.inlineData.mimeType ?? "image/png" };
+        break;
+      }
+    }
+    if (!image) throw new Error(lastError);
+    out.push(image);
   }
   return out;
 }
