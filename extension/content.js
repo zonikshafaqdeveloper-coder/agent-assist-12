@@ -105,14 +105,22 @@
     const elements = [];
     let ref = 1;
     for (const root of collectRoots(document)) {
-      for (const el of root.querySelectorAll?.(INTERACTIVE) ?? []) {
-        if (!visible(el) || isPasswordField(el)) continue;
+      for (const el of root.querySelectorAll?.(`${INTERACTIVE}, img, input[type="file"]`) ?? []) {
+        if (isPasswordField(el)) continue;
+        const isFile = el instanceof HTMLInputElement && el.type === "file";
+        const isImg = el instanceof HTMLImageElement;
+        // File inputs are usually hidden — the agent still needs them for uploads.
+        if (!isFile && !visible(el)) continue;
+        if (isImg) {
+          const b = el.getBoundingClientRect();
+          if (b.width < 120 || b.height < 120) continue;
+        }
         const box = el.getBoundingClientRect();
         el.setAttribute("data-agent-ref", String(ref));
         refs.set(ref, el);
         elements.push({
           ref,
-          role: el.getAttribute("role") ?? el.tagName.toLowerCase(),
+          role: isFile ? "file-input" : isImg ? "image" : el.getAttribute("role") ?? el.tagName.toLowerCase(),
           text: label(el),
           placeholder: el.getAttribute?.("placeholder") ?? null,
           type: el.getAttribute?.("type") ?? null,
@@ -482,6 +490,174 @@
   }
 
   /* ------------------------------------------------------------ */
+  /* Trusted-input support: the service worker clicks and types with */
+  /* real (debugger) input events, so the page only has to tell it    */
+  /* where the element is.                                            */
+  /* ------------------------------------------------------------ */
+
+  async function locate(params) {
+    const el = resolve(params);
+    if (!el) return { error: "element_not_found" };
+    if (isPasswordField(el)) return { error: "password_field_refused" };
+    el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    await new Promise((r) => setTimeout(r, 150));
+    const box = el.getBoundingClientRect();
+    if (box.width < 1 || box.height < 1) return { error: "element_not_visible" };
+    // Aim a little inside the element; if something covers the centre, try other points.
+    const points = [
+      [box.x + box.width / 2, box.y + box.height / 2],
+      [box.x + Math.min(12, box.width / 3), box.y + box.height / 2],
+      [box.x + box.width - Math.min(12, box.width / 3), box.y + box.height / 2],
+    ];
+    let point = points[0];
+    for (const p of points) {
+      const top = document.elementFromPoint(p[0], p[1]);
+      if (top && (top === el || el.contains(top) || top.contains(el))) {
+        point = p;
+        break;
+      }
+    }
+    return {
+      x: Math.round(point[0]),
+      y: Math.round(point[1]),
+      editable: Boolean(el.isContentEditable || el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement),
+      label: label(el).slice(0, 80) || el.tagName,
+    };
+  }
+
+  // Chat sites: where to type, what the Send button is, and whether it is still answering.
+  const AI_SITES = {
+    "chatgpt.com": {
+      composer: ["#prompt-textarea", 'div[contenteditable="true"].ProseMirror', "textarea"],
+      send: ['button[data-testid="send-button"]', "#composer-submit-button", 'button[aria-label*="Send" i]'],
+      busy: ['button[data-testid="stop-button"]', 'button[aria-label*="Stop" i]'],
+      replies: ['[data-message-author-role="assistant"]'],
+    },
+    "gemini.google.com": {
+      composer: ['rich-textarea div[contenteditable="true"]', ".ql-editor[contenteditable='true']", 'div[contenteditable="true"]'],
+      send: ['button[aria-label*="Send" i]', "button.send-button", 'button[mattooltip*="Send" i]'],
+      busy: ['button[aria-label*="Stop" i]', ".stop-icon", "mat-icon[fonticon='stop']"],
+      replies: ["model-response", "message-content"],
+    },
+    "claude.ai": {
+      composer: ['div[contenteditable="true"].ProseMirror', 'div[contenteditable="true"]', "textarea"],
+      send: ['button[aria-label*="Send" i]', 'button[type="submit"]'],
+      busy: ['button[aria-label*="Stop" i]', '[data-is-streaming="true"]'],
+      replies: ['[data-is-streaming]', ".font-claude-message", ".font-claude-response"],
+    },
+  };
+  const site = () => AI_SITES[location.hostname.replace(/^www\./, "")] ?? null;
+  const first = (sels) => {
+    for (const s of sels ?? []) {
+      const nodes = [...document.querySelectorAll(s)].filter(visible);
+      if (nodes.length) return nodes[nodes.length - 1];
+    }
+    return null;
+  };
+
+  function aiComposer() {
+    let el = first(site()?.composer);
+    if (!el) {
+      // Generic: the biggest visible text box on the page.
+      const boxes = [...document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]')].filter(visible);
+      el = boxes.sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width)[0] ?? null;
+    }
+    if (!el) return { error: "composer_not_found: the chat box is not on the page (are you logged in?)" };
+    el.setAttribute("data-agent-ref", "9001");
+    refs.set(9001, el);
+    return { ref: 9001 };
+  }
+
+  function aiSendButton() {
+    const el = first(site()?.send);
+    if (!el || el.disabled || el.getAttribute("aria-disabled") === "true") return { found: false };
+    el.setAttribute("data-agent-ref", "9002");
+    refs.set(9002, el);
+    return { found: true, ref: 9002 };
+  }
+
+  function replyNodes() {
+    for (const s of site()?.replies ?? []) {
+      const nodes = [...document.querySelectorAll(s)];
+      if (nodes.length) return nodes;
+    }
+    return [];
+  }
+
+  function bigImages(root) {
+    return [...(root ?? document).querySelectorAll("img")]
+      .filter((img) => img.complete && (img.naturalWidth >= 256 || img.getBoundingClientRect().width >= 200))
+      .filter((img) => !/avatar|profile|logo|icon/i.test(`${img.alt} ${img.className}`));
+  }
+
+  function aiStatus() {
+    const nodes = replyNodes();
+    const last = nodes[nodes.length - 1];
+    const busy = Boolean(first(site()?.busy));
+    const imgs = last ? bigImages(last) : [];
+    return {
+      busy,
+      reply_count: nodes.length,
+      last_text: (last?.innerText ?? "").trim().slice(0, 6000),
+      images: imgs.map((img) => img.currentSrc || img.src).filter(Boolean),
+    };
+  }
+
+  function pageImages() {
+    const imgs = bigImages(document).slice(-12);
+    return {
+      images: imgs.map((img) => img.currentSrc || img.src).filter(Boolean),
+    };
+  }
+
+  async function imageData(params) {
+    const src = params.src;
+    if (!src) return { error: "no_src" };
+    try {
+      const res = await fetch(src, { credentials: "include" });
+      if (!res.ok) throw new Error(String(res.status));
+      const blob = await res.blob();
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      return { dataUrl, type: blob.type || "image/png" };
+    } catch {
+      // Last resort: draw the already-loaded image onto a canvas.
+      const img = [...document.images].find((i) => (i.currentSrc || i.src) === src);
+      if (!img) return { error: "image_not_readable" };
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        canvas.getContext("2d").drawImage(img, 0, 0);
+        return { dataUrl: canvas.toDataURL("image/png"), type: "image/png" };
+      } catch {
+        return { error: "image_not_readable" };
+      }
+    }
+  }
+
+  function findFileInput(params) {
+    if (params.ref != null || params.selector) {
+      const el = resolve(params);
+      if (el instanceof HTMLInputElement && el.type === "file") {
+        el.setAttribute("data-agent-file", "1");
+        return { selector: '[data-agent-file="1"]', multiple: el.multiple };
+      }
+    }
+    document.querySelectorAll("[data-agent-file]").forEach((n) => n.removeAttribute("data-agent-file"));
+    const inputs = [];
+    for (const root of collectRoots(document)) inputs.push(...(root.querySelectorAll?.('input[type="file"]') ?? []));
+    const pick = inputs.find((i) => /image|video/.test(i.accept ?? "")) ?? inputs[inputs.length - 1];
+    if (!pick) return { error: "file_input_not_found: open the upload dialog first (e.g. click Create / Add media)" };
+    pick.setAttribute("data-agent-file", "1");
+    return { selector: '[data-agent-file="1"]', multiple: pick.multiple };
+  }
+
+  /* ------------------------------------------------------------ */
   /* Message router                                                */
   /* ------------------------------------------------------------ */
 
@@ -506,6 +682,17 @@
     "paste-image": pasteImage,
     "resolve-src": resolveSrc,
     "run-macro": runMacro,
+    locate,
+    "active-text": () => {
+      const el = document.activeElement;
+      return { text: String((el?.isContentEditable ? el.innerText : el?.value) ?? "").slice(0, 2000) };
+    },
+    "ai-composer": aiComposer,
+    "ai-status": aiStatus,
+    "ai-send-button": aiSendButton,
+    "image-data": imageData,
+    "find-file-input": findFileInput,
+    "page-images": pageImages,
     "clipboard-read": async () => ({ text: await navigator.clipboard.readText().catch(() => "") }),
     "clipboard-write": async (p) => {
       await navigator.clipboard.writeText(p.text ?? "");
