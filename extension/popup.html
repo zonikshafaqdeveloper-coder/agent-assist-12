@@ -23,6 +23,10 @@
     <section id="live-section" hidden>
       <p class="hint">Allowed sites</p>
       <div id="domains" class="domains"></div>
+      <div id="stopped-box" hidden>
+        <p class="error">Agent is stopped (you pressed STOP).</p>
+        <button id="resume" class="primary">Resume agent</button>
+      </div>
       <button id="disconnect" class="danger">Disconnect and Stop Agent</button>
       <p class="hint">Last 20 actions</p>
       <ul id="log"></ul>

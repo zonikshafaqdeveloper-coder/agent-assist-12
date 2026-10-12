@@ -2,7 +2,7 @@
 // Receives commands from the offscreen poller, enforces the safety rules, and
 // executes them against real tabs (tabs/scripting/downloads/debugger APIs).
 
-const STORE_KEYS = ["apiBase", "token", "deviceId", "whitelist", "allowClipboard", "log", "killFlag"];
+const STORE_KEYS = ["apiBase", "token", "deviceId", "whitelist", "allowClipboard", "log", "killFlag", "stoppedTaskId"];
 
 const BLOCKED_HOST_PATTERNS = [
   // Never automatable, no matter what the whitelist says.
@@ -117,6 +117,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
           connected: state.connected,
           whitelist: state.whitelist,
           log: state.log,
+          killFlag: Boolean(state.killFlag),
         });
         return;
 
@@ -147,6 +148,11 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
         }
         return;
       }
+
+      case "resume":
+        await save({ killFlag: false, stoppedTaskId: null });
+        respond({ ok: true });
+        return;
 
       case "disconnect":
         await stopEverything();
@@ -193,7 +199,7 @@ chrome.commands.onCommand.addListener((command) => {
 
 async function stopEverything() {
   state.killFlag = true;
-  await save({ killFlag: true });
+  await save({ killFlag: true, stoppedTaskId: state.currentTaskId ?? null });
   for (const tabId of state.attachedTabs) {
     try {
       await chrome.debugger.detach({ tabId });
@@ -270,9 +276,17 @@ const READ_ONLY_ACTIONS = new Set([
 
 async function handleCommand(command) {
   state.currentCommandId = command.id;
+  // STOP only blocks the task that was running when you pressed it. A new
+  // task (or a manual test command) clears the stop automatically.
+  if (state.killFlag && (command.task_id ?? null) !== (state.stoppedTaskId ?? null)) {
+    await save({ killFlag: false, stoppedTaskId: null });
+  } else if (state.killFlag && !command.task_id) {
+    await save({ killFlag: false, stoppedTaskId: null });
+  }
+  state.currentTaskId = command.task_id ?? null;
   let domain = "";
   try {
-    if (state.killFlag) throw new Error("stopped_by_user: press Continue in the app to resume");
+    if (state.killFlag) throw new Error("stopped_by_user: you pressed STOP for this task. Start a new task or press Resume in the add-on.");
     if (rateLimited()) throw new Error("rate_limited: too many browser actions in one minute");
 
     const result = await execute(command.action, command.params ?? {}, command);

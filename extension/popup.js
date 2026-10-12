@@ -13,6 +13,7 @@ async function render() {
   el("status").className = `pill ${paired && state.connected ? "on" : "off"}`;
   el("pair-section").hidden = paired;
   el("live-section").hidden = !paired;
+  el("stopped-box").hidden = !state?.killFlag;
 
   el("domains").innerHTML = "";
   for (const d of state?.whitelist ?? []) {
@@ -47,6 +48,11 @@ el("pair").addEventListener("click", async () => {
     el("pair-error").textContent = res?.error ?? "Pairing failed. Generate a fresh code and try again.";
     return;
   }
+  render();
+});
+
+el("resume").addEventListener("click", async () => {
+  await chrome.runtime.sendMessage({ type: "resume" });
   render();
 });
 
