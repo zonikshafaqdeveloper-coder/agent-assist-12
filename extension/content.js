@@ -105,14 +105,22 @@
     const elements = [];
     let ref = 1;
     for (const root of collectRoots(document)) {
-      for (const el of root.querySelectorAll?.(INTERACTIVE) ?? []) {
-        if (!visible(el) || isPasswordField(el)) continue;
+      for (const el of root.querySelectorAll?.(`${INTERACTIVE}, img, input[type="file"]`) ?? []) {
+        if (isPasswordField(el)) continue;
+        const isFile = el instanceof HTMLInputElement && el.type === "file";
+        const isImg = el instanceof HTMLImageElement;
+        // File inputs are usually hidden — the agent still needs them for uploads.
+        if (!isFile && !visible(el)) continue;
+        if (isImg) {
+          const b = el.getBoundingClientRect();
+          if (b.width < 120 || b.height < 120) continue;
+        }
         const box = el.getBoundingClientRect();
         el.setAttribute("data-agent-ref", String(ref));
         refs.set(ref, el);
         elements.push({
           ref,
-          role: el.getAttribute("role") ?? el.tagName.toLowerCase(),
+          role: isFile ? "file-input" : isImg ? "image" : el.getAttribute("role") ?? el.tagName.toLowerCase(),
           text: label(el),
           placeholder: el.getAttribute?.("placeholder") ?? null,
           type: el.getAttribute?.("type") ?? null,
