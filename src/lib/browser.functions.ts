@@ -245,6 +245,8 @@ export async function runVisionLoop(args: {
 
   const lines: string[] = [];
   let lastObservation = "No page opened yet.";
+  let failStreak = 0;
+  let lastFailSig = "";
 
   for (let i = 0; i < Math.max(1, args.maxSteps); i++) {
     const { data: task } = await supabase.from("tasks").select("status").eq("id", args.taskId).single();
@@ -323,7 +325,9 @@ export async function runVisionLoop(args: {
       outcome.status === "done"
         ? JSON.stringify(outcome.result).slice(0, 12000)
         : `ERROR: ${outcome.error ?? "failed"}`;
-    lines.push(`${i + 1}. ${decision.action} → ${outcome.status}`);
+    lines.push(
+      `${i + 1}. ${decision.action} → ${outcome.status}${outcome.error ? ` (${outcome.error.slice(0, 160)})` : ""}`,
+    );
     lastObservation = `${decision.action} result:\n${resultText}`;
 
     // Screenshots land on the step so the timeline can show them.
@@ -335,9 +339,25 @@ export async function runVisionLoop(args: {
         .eq("id", args.stepId);
     }
 
-    if (outcome.status === "cancelled") {
-      lines.push("You stopped the agent from the browser banner.");
+    if (outcome.status === "cancelled" || (outcome.error ?? "").startsWith("stopped_by_user")) {
+      lines.push(
+        "The browser add-on is stopped (STOP was pressed). Open the AutoPilot add-on in Chrome and press Resume agent, or start a new task.",
+      );
       return { status: "failed", transcript: lines.join("\n") };
+    }
+
+    // Don't hammer the same failing action: give up after 3 identical failures in a row.
+    if (outcome.status !== "done") {
+      const sig = `${decision.action}:${outcome.error ?? ""}`;
+      failStreak = sig === lastFailSig ? failStreak + 1 : 1;
+      lastFailSig = sig;
+      if (failStreak >= 3) {
+        lines.push(`Stopped: "${decision.action}" failed 3 times in a row — ${outcome.error ?? "unknown error"}`);
+        return { status: "failed", transcript: lines.join("\n") };
+      }
+    } else {
+      failStreak = 0;
+      lastFailSig = "";
     }
 
     // Human-like pacing between actions.
