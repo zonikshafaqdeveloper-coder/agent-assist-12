@@ -628,11 +628,7 @@ async function execute(action, params, command) {
   if (res?.error) throw new Error(res.error);
 
   // Typing into React inputs occasionally needs the CDP fallback.
-  if (action === "type" && res?.needs_cdp) {
-    await withDebugger(tab.id, async () => {
-      await sendDebugger(tab.id, "Input.insertText", { text: params.text ?? "" });
-    });
-  }
+
 
   if (res?.interrupt) throw new Error(`${res.interrupt}: please handle this screen yourself, then press Continue`);
 
@@ -856,7 +852,9 @@ async function trustedKey(tabId, key, modifiers) {
     ? { code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0), text: key }
     : { code: key, keyCode: 0 });
   const base = { key: info.key ?? key, code: info.code, windowsVirtualKeyCode: info.keyCode, nativeVirtualKeyCode: info.keyCode, modifiers: flag };
-  await cdp(tabId, "Input.dispatchKeyEvent", { type: info.text && !flag ? "keyDown" : "rawKeyDown", ...base, ...(info.text && !flag ? { text: info.text, unmodifiedText: info.text } : {}) });
+  const withText = info.text && !(flag & 7); // plain or Shift only
+  const commands = (flag & 6) && key.toLowerCase() === "a" ? { commands: ["selectAll"] } : {};
+  await cdp(tabId, "Input.dispatchKeyEvent", { type: withText ? "keyDown" : "rawKeyDown", ...base, ...commands, ...(withText ? { text: info.text, unmodifiedText: info.text } : {}) });
   await sleep(30 + Math.random() * 50);
   await cdp(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...base });
 }
@@ -920,22 +918,12 @@ async function downscale(dataUrl, maxWidth) {
 /* --- debugger helpers (always detached when finished) ------------------- */
 
 async function withDebugger(tabId, fn) {
-  await chrome.debugger.attach({ tabId }, "1.3");
-  state.attachedTabs = [...new Set([...state.attachedTabs, tabId])];
-  try {
-    await fn();
-  } finally {
-    try {
-      await chrome.debugger.detach({ tabId });
-    } catch {
-      /* ignore */
-    }
-    state.attachedTabs = state.attachedTabs.filter((id) => id !== tabId);
-  }
+  await ensureDebugger(tabId);
+  await fn();
 }
 
 function sendDebugger(tabId, method, params) {
-  return chrome.debugger.sendCommand({ tabId }, method, params);
+  return cdp(tabId, method, params);
 }
 
 // Clean up if a controlled tab disappears.
