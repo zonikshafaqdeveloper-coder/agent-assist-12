@@ -44,6 +44,7 @@ export const Route = createFileRoute("/api/public/extension/media")({
               task_id: parsed.data.task_id ?? null,
               storage_path: path,
               kind: parsed.data.content_type.startsWith("video") ? "video" : "image",
+              mime: parsed.data.content_type,
               source: parsed.data.source ?? "browser",
             })
             .select("id")
