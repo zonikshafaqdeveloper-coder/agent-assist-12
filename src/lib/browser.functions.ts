@@ -33,7 +33,21 @@ export const BROWSER_ACTIONS = [
   "get_clipboard",
   "set_clipboard",
   "run_macro",
+  "ai_chat",
+  "capture_images",
 ] as const;
+
+/** Slow actions get more time before the app gives up on the browser. */
+const ACTION_TIMEOUTS: Record<string, number> = {
+  ai_chat: 300_000,
+  capture_images: 120_000,
+  upload_file_to_input: 120_000,
+  open_url: 45_000,
+  new_tab: 45_000,
+  wait_for: 40_000,
+  wait_for_load: 40_000,
+  type: 60_000,
+};
 
 /** Actions that change the outside world and always need the approval gate. */
 const IRREVERSIBLE_MACROS = ["share", "post", "send", "publish"];
@@ -233,6 +247,9 @@ export async function runVisionLoop(args: {
   stepId: string;
   maxSteps: number;
   autoApprove: boolean;
+  /** Action you already approved — run it first, then keep going. */
+  approvedAction?: { action: string; params: Record<string, unknown> } | null;
+  priorLines?: string[];
 }): Promise<{ status: "done" | "awaiting_approval" | "failed"; transcript: string }> {
   const { supabase, userId } = args;
   const device = await activeDevice(supabase, userId);
@@ -243,8 +260,9 @@ export async function runVisionLoop(args: {
     return { status: "failed", transcript: "Your browser extension is offline." };
   }
 
-  const lines: string[] = [];
-  let lastObservation = "No page opened yet.";
+  const lines: string[] = [...(args.priorLines ?? [])];
+  let lastObservation = "No page opened yet (or unknown). Start by opening the site you need.";
+  let pendingApproved = args.approvedAction ?? null;
   let failStreak = 0;
   let lastFailSig = "";
 
@@ -255,16 +273,6 @@ export async function runVisionLoop(args: {
       return { status: "failed", transcript: lines.join("\n") };
     }
 
-    const raw = await args.callGateway({
-      model: args.model,
-      system:
-        `You control a real Chrome browser through a bridge extension. Decide the single next action to reach the goal. ` +
-        `Act by element ref from the latest snapshot whenever possible. Set irreversible=true for anything that posts, shares, sends or publishes. ` +
-        `Set done=true with a summary when the goal is reached or clearly impossible. params must be a JSON object encoded as a string. Brand context: ${args.brand}`,
-      input: `Goal: ${args.goal}\n\nSteps so far:\n${lines.join("\n") || "none"}\n\nLatest observation:\n${lastObservation.slice(0, 12000)}`,
-      schema: { name: "next_action", schema: NEXT_ACTION_SCHEMA as unknown as Record<string, unknown> },
-    });
-
     let decision: {
       thought: string;
       action: string;
@@ -273,62 +281,89 @@ export async function runVisionLoop(args: {
       done: boolean;
       summary: string;
     };
-    try {
-      decision = JSON.parse(raw);
-    } catch {
-      lines.push("The agent could not decide the next browser action.");
-      return { status: "failed", transcript: lines.join("\n") };
-    }
-
-    if (decision.done || decision.action === "finish") {
-      lines.push(`Finished: ${decision.summary}`);
-      return { status: "done", transcript: lines.join("\n") };
-    }
-
     let params: Record<string, unknown> = {};
-    try {
-      params = decision.params ? JSON.parse(decision.params) : {};
-    } catch {
-      params = {};
-    }
 
-    const needsApproval =
-      !args.autoApprove &&
-      (decision.irreversible ||
-        (decision.action === "run_macro" &&
-          IRREVERSIBLE_MACROS.some((m) => String(params["name"] ?? "").includes(m))));
+    if (pendingApproved) {
+      decision = {
+        thought: "You approved this action.",
+        action: pendingApproved.action,
+        params: JSON.stringify(pendingApproved.params),
+        irreversible: true,
+        done: false,
+        summary: "",
+      };
+      params = pendingApproved.params;
+    } else {
+      let raw: string;
+      try {
+        raw = await args.callGateway({
+          model: args.model,
+          system: VISION_SYSTEM + ` Brand context: ${args.brand}`,
+          input: `GOAL:\n${args.goal}\n\nACTIONS DONE SO FAR (in this step):\n${lines.join("\n") || "none"}\n\nCURRENT PAGE / LAST RESULT:\n${lastObservation.slice(0, 14000)}`,
+          schema: { name: "next_action", schema: NEXT_ACTION_SCHEMA as unknown as Record<string, unknown> },
+        });
+      } catch (err) {
+        lines.push(`The AI could not decide the next move: ${err instanceof Error ? err.message : "error"}`);
+        return { status: "failed", transcript: lines.join("\n") };
+      }
+      try {
+        decision = JSON.parse(raw);
+      } catch {
+        lines.push("The agent could not decide the next browser action.");
+        return { status: "failed", transcript: lines.join("\n") };
+      }
 
-    if (needsApproval) {
-      const preview = `The agent wants to do something irreversible in your browser:\n\n${decision.action} ${JSON.stringify(
-        params,
-        null,
-        2,
-      )}\n\nWhy: ${decision.thought}\n\nProgress so far:\n${lines.join("\n")}`;
-      await supabase
-        .from("task_steps")
-        .update({
-          status: "awaiting_approval",
-          preview,
-          logs: "browser: waiting for your approval",
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", args.stepId);
-      return { status: "awaiting_approval", transcript: preview };
+      if (decision.done || decision.action === "finish") {
+        lines.push(`Finished: ${decision.summary}`);
+        await finalScreenshot(supabase, userId, device.id, args);
+        return { status: "done", transcript: lines.join("\n") };
+      }
+
+      try {
+        params = decision.params ? JSON.parse(decision.params) : {};
+      } catch {
+        params = {};
+      }
+
+      const needsApproval =
+        !args.autoApprove &&
+        (decision.irreversible ||
+          (decision.action === "run_macro" &&
+            IRREVERSIBLE_MACROS.some((m) => String(params["name"] ?? "").includes(m))));
+
+      if (needsApproval) {
+        await finalScreenshot(supabase, userId, device.id, args);
+        const preview = `The agent is ready for the final click in your browser and needs your OK:\n\n• ${decision.thought}\n• Action: ${decision.action} ${JSON.stringify(params)}\n\nCheck the open tab in Chrome (and the screenshot). Approve to let it click, or Redo to stop.\n\nProgress so far:\n${lines.join("\n")}`;
+        await supabase
+          .from("task_steps")
+          .update({
+            status: "awaiting_approval",
+            preview,
+            logs: PENDING_PREFIX + JSON.stringify({ action: decision.action, params, lines }),
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", args.stepId);
+        return { status: "awaiting_approval", transcript: preview };
+      }
     }
+    pendingApproved = null;
 
     const outcome = await dispatch(supabase, userId, device.id, decision.action, params, {
       taskId: args.taskId,
       stepId: args.stepId,
+      timeoutMs: ACTION_TIMEOUTS[decision.action] ?? 30_000,
     });
 
-    const resultText =
-      outcome.status === "done"
-        ? JSON.stringify(outcome.result).slice(0, 12000)
-        : `ERROR: ${outcome.error ?? "failed"}`;
+    const resultText = describeResult(outcome.result);
     lines.push(
-      `${i + 1}. ${decision.action} → ${outcome.status}${outcome.error ? ` (${outcome.error.slice(0, 160)})` : ""}`,
+      `${lines.length + 1}. ${decision.action} ${shortParams(params)} → ${outcome.status}${
+        outcome.error ? ` (${outcome.error.slice(0, 200)})` : ""
+      }${keyFacts(outcome.result)}`,
     );
-    lastObservation = `${decision.action} result:\n${resultText}`;
+    lastObservation =
+      outcome.status === "done"
+        ? `${decision.action} succeeded.\n${resultText}`
+        : `${decision.action} FAILED: ${outcome.error ?? "failed"}\nTry a different ref/selector or approach.\n${resultText}`;
 
     // Screenshots land on the step so the timeline can show them.
     const shot = (outcome.result as { screenshot_data_url?: string } | null)?.screenshot_data_url;
@@ -364,6 +399,121 @@ export async function runVisionLoop(args: {
     await new Promise((r) => setTimeout(r, 300 + Math.random() * 500));
   }
 
+  await finalScreenshot(supabase, userId, device.id, args);
   lines.push(`Reached the ${args.maxSteps}-step limit for this task.`);
   return { status: "failed", transcript: lines.join("\n") };
+}
+
+export const PENDING_PREFIX = "browser-pending:";
+
+const VISION_SYSTEM = `You are a real browser agent driving the user's own, already logged-in Chrome through an extension. You see the page as a numbered list of elements: [ref] role "text". Pick ONE next action per turn. Clicks, typing and key presses are real (trusted) input, so they work on React sites.
+
+ACTIONS (params is a JSON object encoded as a string):
+- open_url {"url","new_tab":true}  — open a site. Use new_tab:true when moving to a different site.
+- get_page_snapshot {} — refresh the element list.  read_page_text {"selector"?} — read visible text.
+- click {"ref"} (or {"text"} or {"selector"} or {"x","y"})
+- type {"ref","text","clear_first":true,"press_enter":false} — clicks the box, then types.
+- press_key {"key":"Enter"|"Escape"|"Tab"|"ArrowDown"...,"modifiers":["ctrl"|"shift"|"meta"]}
+- scroll {"direction":"down"|"up"}  wait_for {"ms":3000} or {"text"}
+- ai_chat {"site":"chatgpt"|"gemini"|"claude","prompt","want_images":true|false} — BEST way to use ChatGPT/Gemini/Claude: opens it in a new tab, types and SENDS the prompt, waits for the full answer and saves any generated pictures to the Media Library. Returns reply_text and asset_ids.
+- capture_images {} — save the big pictures on the current page to the Media Library, returns asset_ids.
+- upload_file_to_input {"asset_ids":[...],"ref"?} — attach Media Library pictures to the page's file input (finds the hidden input itself). Use after opening the site's upload / create dialog.
+- download_file {"url"|"ref"}  list_tabs {}  switch_tab {"tab_id"}  go_back {}
+- finish — set done=true with a summary of what was achieved (include links, asset ids, text found).
+
+PLAYBOOKS (adapt if the UI differs — always trust the element list):
+- Make a picture / poster with ChatGPT or Gemini: ai_chat with want_images:true and a detailed prompt. Then use the returned asset_ids. Never try to type into ChatGPT/Gemini/Claude by hand — use ai_chat.
+- Instagram post (instagram.com): open_url instagram.com new_tab → click "New post"/"Create" (sidebar) → click "Post" if a menu appears → upload_file_to_input with the asset_ids → click "Next" → click "Next" → type the caption into "Write a caption..." → click "Share" (irreversible=true).
+- LinkedIn post (linkedin.com/feed): click "Start a post" → for pictures click "Add media"/"Photo" then upload_file_to_input → "Next" → type the text into the editor → click "Post" (irreversible=true).
+- YouTube (studio.youtube.com): "Create" → "Upload videos" → upload_file_to_input → fill title/description → Next ×3 → choose visibility → "Publish"/"Save" (irreversible=true). For a community post: youtube.com/@channel/community → write → "Post" (irreversible=true).
+- Facebook / X / others: find the composer, type, attach media with upload_file_to_input, final button is irreversible.
+- Google search: open_url "https://www.google.com/search?q=..." then read_page_text.
+
+RULES:
+- If the user is not logged in, or you see a CAPTCHA / 2FA / suspicious-activity screen, finish with done=true and explain they must handle it in that tab.
+- Set irreversible=true ONLY on the final click that posts / shares / sends / publishes / submits.
+- Do not repeat an action that just failed the same way — choose another ref, use {"text":...}, scroll, or take a fresh snapshot.
+- Results from earlier task steps (like asset_ids) are given in the GOAL — reuse them; don't regenerate pictures that already exist.
+- When the goal of THIS step is reached, finish immediately.`;
+
+type PageSnap = {
+  url?: string;
+  title?: string;
+  interrupt?: string | null;
+  elements?: Array<{ ref: number; role: string; text: string; placeholder?: string | null; type?: string | null; in_viewport?: boolean }>;
+};
+
+function formatPage(page: PageSnap | null | undefined): string {
+  if (!page || typeof page !== "object") return "";
+  const els = (page.elements ?? []).slice(0, 180).map((e) => {
+    const bits = [`[${e.ref}] ${e.role}`];
+    const text = (e.text ?? "").replace(/\s+/g, " ").slice(0, 80);
+    if (text) bits.push(`"${text}"`);
+    if (e.placeholder) bits.push(`placeholder="${e.placeholder.slice(0, 40)}"`);
+    if (e.type && !["submit", "button"].includes(e.type)) bits.push(`type=${e.type}`);
+    if (e.in_viewport === false) bits.push("(offscreen)");
+    return bits.join(" ");
+  });
+  return `PAGE: ${page.title ?? ""} — ${page.url ?? ""}${page.interrupt ? `\n!! ${page.interrupt}` : ""}\nELEMENTS:\n${els.join("\n")}`;
+}
+
+function describeResult(result: Record<string, unknown>): string {
+  const { page, retry_snapshot, screenshot_data_url, elements, ...rest } = result as Record<string, unknown> & {
+    page?: PageSnap;
+    retry_snapshot?: PageSnap;
+    elements?: unknown;
+  };
+  void screenshot_data_url;
+  const snap = (page ?? retry_snapshot ?? (elements ? (result as PageSnap) : null)) as PageSnap | null;
+  const restText = JSON.stringify(
+    Object.fromEntries(Object.entries(rest).filter(([k]) => !["url", "title", "interrupt"].includes(k))),
+  ).slice(0, 5000);
+  return `${restText !== "{}" ? `Result: ${restText}\n` : ""}${formatPage(snap) || (rest["url"] ? `PAGE: ${rest["title"] ?? ""} — ${rest["url"]}\n(call get_page_snapshot to see elements)` : "")}`;
+}
+
+function shortParams(params: Record<string, unknown>): string {
+  const copy: Record<string, unknown> = { ...params };
+  if (typeof copy["text"] === "string" && (copy["text"] as string).length > 40) copy["text"] = `${(copy["text"] as string).slice(0, 40)}…`;
+  if (typeof copy["prompt"] === "string" && (copy["prompt"] as string).length > 60) copy["prompt"] = `${(copy["prompt"] as string).slice(0, 60)}…`;
+  const out = JSON.stringify(copy);
+  return out === "{}" ? "" : out.slice(0, 160);
+}
+
+/** Facts later steps need: picture ids, reply text, links. */
+function keyFacts(result: Record<string, unknown>): string {
+  const facts: string[] = [];
+  const ids = result["asset_ids"];
+  if (Array.isArray(ids) && ids.length) facts.push(`asset_ids=${JSON.stringify(ids)}`);
+  if (typeof result["asset_id"] === "string") facts.push(`asset_id=${result["asset_id"]}`);
+  if (typeof result["reply_text"] === "string" && result["reply_text"]) {
+    facts.push(`reply: ${(result["reply_text"] as string).replace(/\s+/g, " ").slice(0, 400)}`);
+  }
+  if (typeof result["text"] === "string" && result["text"]) {
+    facts.push(`text: ${(result["text"] as string).replace(/\s+/g, " ").slice(0, 600)}`);
+  }
+  return facts.length ? ` | ${facts.join(" | ")}` : "";
+}
+
+async function finalScreenshot(
+  supabase: Supa,
+  userId: string,
+  deviceId: string,
+  args: { taskId: string; stepId: string },
+) {
+  try {
+    const shot = await dispatch(supabase, userId, deviceId, "screenshot", {}, {
+      taskId: args.taskId,
+      stepId: args.stepId,
+      timeoutMs: 15_000,
+    });
+    const url = shot.result["screenshot_data_url"];
+    if (typeof url === "string") {
+      await supabase
+        .from("task_steps")
+        .update({ screenshot_url: url, updated_at: new Date().toISOString() })
+        .eq("id", args.stepId);
+    }
+  } catch {
+    /* screenshot is a nicety */
+  }
 }
