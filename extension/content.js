@@ -409,16 +409,18 @@
   /* ------------------------------------------------------------ */
 
   async function setFileInput(params) {
-    const el = resolve(params);
+    const el = params.selector ? document.querySelector(params.selector) ?? resolve(params) : resolve(params);
     if (!(el instanceof HTMLInputElement) || el.type !== "file") return { ok: false, error: "not_a_file_input" };
-    const blob = await (await fetch(params.dataUrl)).blob();
-    const file = new File([blob], params.filename ?? "upload.png", { type: params.type ?? blob.type });
+    const list = params.files ?? [{ dataUrl: params.dataUrl, filename: params.filename, type: params.type }];
     const dt = new DataTransfer();
-    dt.items.add(file);
+    for (const f of el.multiple ? list : list.slice(0, 1)) {
+      const blob = await (await fetch(f.dataUrl)).blob();
+      dt.items.add(new File([blob], f.filename ?? "upload.jpg", { type: f.type ?? blob.type }));
+    }
     el.files = dt.files;
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
-    return { ok: el.files.length === 1 };
+    return { ok: el.files.length > 0, count: el.files.length, multiple: el.multiple };
   }
 
   async function pasteImage(params) {

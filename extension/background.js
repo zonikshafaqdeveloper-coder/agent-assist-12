@@ -931,3 +931,8 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   if (state.controlledTab === tabId) state.controlledTab = null;
   state.attachedTabs = state.attachedTabs.filter((id) => id !== tabId);
 });
+
+// If you close Chrome's "debugging this browser" bar, forget the attachment.
+chrome.debugger.onDetach.addListener((source) => {
+  state.attachedTabs = state.attachedTabs.filter((id) => id !== source.tabId);
+});
