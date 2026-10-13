@@ -2,7 +2,7 @@
 // Receives commands from the offscreen poller, enforces the safety rules, and
 // executes them against real tabs (tabs/scripting/downloads/debugger APIs).
 
-const STORE_KEYS = ["apiBase", "token", "deviceId", "whitelist", "allowClipboard", "log", "killFlag", "stoppedTaskId"];
+const STORE_KEYS = ["apiBase", "token", "deviceId", "whitelist", "allowClipboard", "log", "killFlag", "stoppedTaskId", "controlledTab"];
 
 const BLOCKED_HOST_PATTERNS = [
   // Never automatable, no matter what the whitelist says.
@@ -351,7 +351,8 @@ async function inPage(tab, job, payload) {
 }
 
 async function showBanner(tab) {
-  state.controlledTab = tab.id;
+  // Remember the tab the agent works in, even if Chrome restarts the worker.
+  if (state.controlledTab !== tab.id) await save({ controlledTab: tab.id });
   await inPage(tab, "show-banner", {}).catch(() => {});
 }
 
@@ -359,7 +360,7 @@ async function hideBanner() {
   if (!state.controlledTab) return;
   const tab = await chrome.tabs.get(state.controlledTab).catch(() => null);
   if (tab) await inPage(tab, "hide-banner", {}).catch(() => {});
-  state.controlledTab = null;
+  await save({ controlledTab: null });
 }
 
 async function groupTab(tabId) {
@@ -496,35 +497,99 @@ async function execute(action, params, command) {
     return { asset_id: signed.asset_id, __domain: hostOf(tab.url) };
   }
 
-  if (action === "upload_file_to_input" || action === "paste_image_to_clipboard") {
+  if (action === "upload_file_to_input") {
     const tab = await requireAllowedTab();
-    const signed = await api("/api/public/extension/media", {
-      mode: "download",
-      asset_id: params.asset_id,
-    });
+    await showBanner(tab);
+    const ids = Array.isArray(params.asset_ids) ? params.asset_ids : params.asset_id ? [params.asset_id] : [];
+    if (!ids.length) throw new Error("upload_file_to_input: pass asset_ids (from the Media Library / capture_images)");
+    const files = [];
+    for (const id of ids.slice(0, 10)) {
+      const signed = await api("/api/public/extension/media", { mode: "download", asset_id: id });
+      const blob = await (await fetch(signed.download_url)).blob();
+      files.push({ id, dataUrl: await blobToDataUrl(blob), filename: signed.filename, type: blob.type || "image/jpeg", url: signed.download_url });
+    }
+    const target = await inPage(tab, "find-file-input", { ref: params.ref, selector: params.selector });
+    if (target?.error) throw new Error(target.error);
+    const res = await inPage(tab, "set-file-input", { selector: target.selector, files });
+    if (!res?.ok) {
+      // Fallback: save the files to Downloads, then hand the real paths to the
+      // page's file input through the debugger protocol.
+      const paths = [];
+      for (const f of files) {
+        const dlId = await chrome.downloads.download({ url: f.url, filename: `AutoPilot/${f.filename}`, conflictAction: "overwrite" });
+        paths.push(await waitForDownload(dlId));
+      }
+      await withDebugger(tab.id, async () => {
+        const doc = await sendDebugger(tab.id, "DOM.getDocument", { depth: -1, pierce: true });
+        const node = await sendDebugger(tab.id, "DOM.querySelector", { nodeId: doc.root.nodeId, selector: target.selector });
+        await sendDebugger(tab.id, "DOM.setFileInputFiles", { nodeId: node.nodeId, files: paths });
+      });
+    }
+    await sleep(1500);
+    return withPage(tab, { uploaded: files.length });
+  }
+
+  if (action === "paste_image_to_clipboard") {
+    const tab = await requireAllowedTab();
+    const signed = await api("/api/public/extension/media", { mode: "download", asset_id: params.asset_id });
     const blob = await (await fetch(signed.download_url)).blob();
-    const dataUrl = await blobToDataUrl(blob);
-    const job = action === "upload_file_to_input" ? "set-file-input" : "paste-image";
-    const res = await inPage(tab, job, {
+    const res = await inPage(tab, "paste-image", {
       ref: params.ref,
       selector: params.selector,
-      dataUrl,
+      dataUrl: await blobToDataUrl(blob),
       filename: signed.filename,
       type: blob.type || "image/png",
     });
-    if (!res?.ok && action === "upload_file_to_input") {
-      // Fallback: drive the file chooser with the debugger protocol.
-      await withDebugger(tab.id, async () => {
-        const doc = await sendDebugger(tab.id, "DOM.getDocument", {});
-        const node = await sendDebugger(tab.id, "DOM.querySelector", {
-          nodeId: doc.root.nodeId,
-          selector: params.selector ?? `[data-agent-ref="${params.ref}"]`,
-        });
-        const path = `${signed.filename}`;
-        await sendDebugger(tab.id, "DOM.setFileInputFiles", { nodeId: node.nodeId, files: [path] });
-      });
+    return { ...res, __domain: hostOf(tab.url) };
+  }
+
+  // --- capture every big image on the page (or the chat reply) -----------
+  if (action === "capture_images") {
+    const tab = await requireAllowedTab();
+    const list = params.src ? { images: [params.src] } : await inPage(tab, "page-images", {});
+    const ids = await uploadImages(tab, (list?.images ?? []).slice(-(params.max ?? 4)), command);
+    if (!ids.length) throw new Error("capture_images: no big images found on this page");
+    return { asset_ids: ids, __domain: hostOf(tab.url) };
+  }
+
+  // --- ChatGPT / Gemini / Claude: type a prompt, send, wait, collect -------
+  if (action === "ai_chat") {
+    return aiChat(params, command);
+  }
+
+  // --- trusted (real) clicks, typing and key presses ----------------------
+  if (action === "click" || action === "type" || action === "press_key") {
+    const tab = await requireAllowedTab();
+    await showBanner(tab);
+    await humanPause();
+    if (action === "press_key") {
+      await trustedKey(tab.id, params.key ?? "Enter", params.modifiers ?? []);
+      await sleep(600);
+      return withPage(tab, { pressed: params.key ?? "Enter" });
     }
-    return { ok: true, __domain: hostOf(tab.url) };
+    const spot = await inPage(tab, "locate", params);
+    if (spot?.error) {
+      if (action === "click" && params.x != null && params.y != null) {
+        await trustedClick(tab.id, params.x, params.y);
+        await sleep(700);
+        return withPage(tab, { clicked: "coordinates" });
+      }
+      throw new Error(spot.error);
+    }
+    if (action === "click") {
+      await trustedClick(tab.id, spot.x, spot.y);
+      await sleep(800);
+      const interrupt = (await inPage(tab, "snapshot", {}).catch(() => null))?.interrupt;
+      if (interrupt) throw new Error(`${interrupt}: please handle this screen yourself, then press Continue`);
+      return withPage(tab, { clicked: spot.label });
+    }
+    await trustedType(tab.id, spot, String(params.text ?? ""), Boolean(params.clear_first ?? true));
+    if (params.press_enter) {
+      await sleep(300);
+      await trustedKey(tab.id, "Enter", []);
+    }
+    await sleep(600);
+    return withPage(tab, { typed_into: spot.label });
   }
 
   if (action === "get_clipboard" || action === "set_clipboard") {
@@ -563,16 +628,259 @@ async function execute(action, params, command) {
   if (res?.error) throw new Error(res.error);
 
   // Typing into React inputs occasionally needs the CDP fallback.
-  if (action === "type" && res?.needs_cdp) {
-    await withDebugger(tab.id, async () => {
-      await sendDebugger(tab.id, "Input.insertText", { text: params.text ?? "" });
-    });
-  }
+
 
   if (res?.interrupt) throw new Error(`${res.interrupt}: please handle this screen yourself, then press Continue`);
 
+  if (["scroll", "hover", "select_option", "drag_drop", "run_macro"].includes(action)) {
+    await sleep(500);
+    return withPage(tab, res);
+  }
   const fresh = await chrome.tabs.get(tab.id);
   return { ...res, url: fresh.url, title: fresh.title, __domain: hostOf(fresh.url) };
+}
+
+/* ---------------------------------------------------------------- */
+/* Helpers for the agent's bigger moves                              */
+/* ---------------------------------------------------------------- */
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Adds a fresh page snapshot to a result, so the agent always sees the page. */
+async function withPage(tab, res) {
+  const fresh = await chrome.tabs.get(tab.id).catch(() => tab);
+  const page = await inPage(fresh, "snapshot", {}).catch(() => null);
+  return { ...(res ?? {}), url: fresh.url, title: fresh.title, page, __domain: hostOf(fresh.url) };
+}
+
+async function waitForDownload(id, timeout = 60000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const [item] = await chrome.downloads.search({ id });
+    if (item?.state === "complete") return item.filename;
+    if (item?.state === "interrupted") throw new Error("download_failed");
+    if (Date.now() > deadline) throw new Error("download_timeout");
+    await sleep(500);
+  }
+}
+
+/** Uploads image srcs from the page into the Media Library; returns asset ids. */
+async function uploadImages(tab, srcs, command) {
+  const ids = [];
+  for (const src of srcs) {
+    try {
+      let blob = null;
+      const inPageData = await inPage(tab, "image-data", { src }).catch(() => null);
+      if (inPageData?.dataUrl) blob = await (await fetch(inPageData.dataUrl)).blob();
+      else {
+        const res = await fetch(src, { credentials: "include" });
+        if (res.ok) blob = await res.blob();
+      }
+      if (!blob || blob.size < 2000) continue;
+      const type = blob.type && blob.type.startsWith("image/") ? blob.type : "image/png";
+      const ext = type.split("/")[1]?.replace("jpeg", "jpg") ?? "png";
+      const signed = await api("/api/public/extension/media", {
+        mode: "upload",
+        filename: `${hostOf(tab.url).replace(/\./g, "-")}-${Date.now()}.${ext}`,
+        content_type: type,
+        task_id: command?.task_id ?? null,
+        source: hostOf(tab.url),
+      });
+      const put = await fetch(signed.upload_url, { method: "PUT", headers: { "content-type": type }, body: blob });
+      if (put.ok) ids.push(signed.asset_id);
+    } catch {
+      /* skip unreadable image */
+    }
+  }
+  return ids;
+}
+
+const AI_URLS = {
+  chatgpt: "https://chatgpt.com/",
+  gemini: "https://gemini.google.com/app",
+  claude: "https://claude.ai/new",
+};
+
+/**
+ * Opens ChatGPT / Gemini / Claude in a new tab, types the prompt with real
+ * keystrokes, sends it, waits for the full answer and saves any pictures.
+ */
+async function aiChat(params, command) {
+  const siteKey = String(params.site ?? "gemini").toLowerCase().replace(/[^a-z]/g, "");
+  const url = AI_URLS[siteKey] ?? AI_URLS.gemini;
+  const prompt = String(params.prompt ?? "").trim();
+  if (!prompt) throw new Error("ai_chat: prompt is empty");
+
+  const tab = await chrome.tabs.create({ url, active: true });
+  await groupTab(tab.id);
+  await waitForLoad(tab.id).catch(() => {});
+  await save({ controlledTab: tab.id });
+
+  // Wait for the chat box (sites render it a moment after load).
+  let composer = null;
+  for (let i = 0; i < 20 && !composer; i++) {
+    await sleep(800);
+    const res = await inPage(tab, "ai-composer", {}).catch(() => null);
+    if (res?.ref) composer = res;
+  }
+  if (!composer) {
+    const snap = await inPage(tab, "snapshot", {}).catch(() => null);
+    if (snap?.interrupt) throw new Error(`${snap.interrupt}: please log in to ${hostOf(url)} in this tab, then run the step again`);
+    throw new Error(`composer_not_found: could not find the chat box on ${hostOf(url)} — are you logged in?`);
+  }
+  await showBanner(await chrome.tabs.get(tab.id));
+
+  const before = await inPage(tab, "ai-status", {}).catch(() => ({ reply_count: 0 }));
+  const spot = await inPage(tab, "locate", { ref: composer.ref });
+  if (spot?.error) throw new Error(spot.error);
+  await trustedType(tab.id, spot, prompt, true);
+  await sleep(500);
+
+  // Send: real Enter first, then the Send button if the text is still there.
+  await trustedKey(tab.id, "Enter", []);
+  await sleep(1200);
+  let status = await inPage(tab, "ai-status", {}).catch(() => null);
+  const stillThere = (await inPage(tab, "active-text", {}).catch(() => ({ text: "" })))?.text ?? "";
+  if (!status?.busy && (status?.reply_count ?? 0) <= (before?.reply_count ?? 0) && stillThere.includes(prompt.slice(0, 15))) {
+    const send = await inPage(tab, "ai-send-button", {}).catch(() => null);
+    if (send?.found) {
+      const s = await inPage(tab, "locate", { ref: send.ref });
+      if (!s?.error) await trustedClick(tab.id, s.x, s.y);
+    }
+  }
+
+  // Wait for the reply to finish (pictures can take a couple of minutes).
+  const wantImages = Boolean(params.want_images);
+  const deadline = Date.now() + Math.min(Number(params.timeout_ms ?? 240000), 280000);
+  let calm = 0;
+  let lastText = "";
+  for (;;) {
+    await sleep(2000);
+    if (state.killFlag) throw new Error("stopped_by_user");
+    status = await inPage(tab, "ai-status", {}).catch(() => null);
+    const started = (status?.reply_count ?? 0) > (before?.reply_count ?? 0) || status?.busy;
+    const steady = status && !status.busy && status.last_text === lastText;
+    lastText = status?.last_text ?? "";
+    if (started && steady) calm++;
+    else calm = 0;
+    const imagesReady = !wantImages || (status?.images?.length ?? 0) > 0;
+    if (calm >= 3 && imagesReady) break;
+    if (calm >= 15) break; // finished, just no pictures
+    if (Date.now() > deadline) break;
+  }
+
+  let assetIds = [];
+  if (wantImages || (status?.images?.length ?? 0) > 0) {
+    let srcs = status?.images ?? [];
+    if (!srcs.length) srcs = (await inPage(tab, "page-images", {}).catch(() => ({ images: [] })))?.images ?? [];
+    assetIds = await uploadImages(tab, srcs.slice(-(params.max_images ?? 4)), command);
+  }
+
+  return {
+    site: hostOf(url),
+    tab_id: tab.id,
+    reply_text: (status?.last_text ?? "").slice(0, 6000),
+    images_found: status?.images?.length ?? 0,
+    asset_ids: assetIds,
+    finished: calm >= 3,
+    __domain: hostOf(url),
+  };
+}
+
+/* --- trusted input through the debugger protocol ------------------------ */
+
+const attachedAt = new Map();
+
+async function ensureDebugger(tabId) {
+  if (!state.attachedTabs.includes(tabId)) {
+    try {
+      await chrome.debugger.attach({ tabId }, "1.3");
+    } catch (error) {
+      if (!String(error?.message ?? error).includes("Already attached")) throw error;
+    }
+    state.attachedTabs = [...new Set([...state.attachedTabs, tabId])];
+  }
+  attachedAt.set(tabId, Date.now());
+  // Detach after 2 minutes without agent input so Chrome's "debugging" bar goes away.
+  setTimeout(async () => {
+    if (Date.now() - (attachedAt.get(tabId) ?? 0) >= 115000 && state.attachedTabs.includes(tabId)) {
+      await chrome.debugger.detach({ tabId }).catch(() => {});
+      state.attachedTabs = state.attachedTabs.filter((id) => id !== tabId);
+    }
+  }, 120000);
+}
+
+async function cdp(tabId, method, params) {
+  await ensureDebugger(tabId);
+  try {
+    return await chrome.debugger.sendCommand({ tabId }, method, params);
+  } catch (error) {
+    // The page navigated or the debugger was dropped: re-attach once.
+    state.attachedTabs = state.attachedTabs.filter((id) => id !== tabId);
+    await ensureDebugger(tabId);
+    return chrome.debugger.sendCommand({ tabId }, method, params);
+  }
+}
+
+async function trustedClick(tabId, x, y) {
+  await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  await sleep(40 + Math.random() * 80);
+  await cdp(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+  await sleep(30 + Math.random() * 60);
+  await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+}
+
+const KEYS = {
+  Enter: { code: "Enter", keyCode: 13, text: "\r" },
+  Tab: { code: "Tab", keyCode: 9 },
+  Escape: { code: "Escape", keyCode: 27 },
+  Backspace: { code: "Backspace", keyCode: 8 },
+  Delete: { code: "Delete", keyCode: 46 },
+  ArrowDown: { code: "ArrowDown", keyCode: 40 },
+  ArrowUp: { code: "ArrowUp", keyCode: 38 },
+  ArrowLeft: { code: "ArrowLeft", keyCode: 37 },
+  ArrowRight: { code: "ArrowRight", keyCode: 39 },
+  PageDown: { code: "PageDown", keyCode: 34 },
+  PageUp: { code: "PageUp", keyCode: 33 },
+  Space: { code: "Space", keyCode: 32, text: " ", key: " " },
+};
+
+async function trustedKey(tabId, key, modifiers) {
+  const mods = (modifiers ?? []).map((m) => String(m).toLowerCase());
+  const flag = (mods.includes("alt") ? 1 : 0) | (mods.includes("ctrl") ? 2 : 0) | (mods.includes("meta") ? 4 : 0) | (mods.includes("shift") ? 8 : 0);
+  const info = KEYS[key] ?? (key.length === 1
+    ? { code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0), text: key }
+    : { code: key, keyCode: 0 });
+  const base = { key: info.key ?? key, code: info.code, windowsVirtualKeyCode: info.keyCode, nativeVirtualKeyCode: info.keyCode, modifiers: flag };
+  const withText = info.text && !(flag & 7); // plain or Shift only
+  const commands = (flag & 6) && key.toLowerCase() === "a" ? { commands: ["selectAll"] } : {};
+  await cdp(tabId, "Input.dispatchKeyEvent", { type: withText ? "keyDown" : "rawKeyDown", ...base, ...commands, ...(withText ? { text: info.text, unmodifiedText: info.text } : {}) });
+  await sleep(30 + Math.random() * 50);
+  await cdp(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...base });
+}
+
+async function trustedType(tabId, spot, text, clearFirst) {
+  // Focus with a real click.
+  await trustedClick(tabId, spot.x, spot.y);
+  await sleep(200);
+  if (clearFirst) {
+    const platform = await chrome.runtime.getPlatformInfo();
+    await trustedKey(tabId, "a", [platform.os === "mac" ? "meta" : "ctrl"]);
+    await trustedKey(tabId, "Backspace", []);
+  }
+  // Type in small chunks with short random pauses — fast but human-paced.
+  const lines = text.split("\n");
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li];
+    for (let i = 0; i < line.length; ) {
+      const size = 3 + Math.floor(Math.random() * 6);
+      await cdp(tabId, "Input.insertText", { text: line.slice(i, i + size) });
+      i += size;
+      await sleep(20 + Math.random() * 60);
+    }
+    // New line inside chat boxes: Shift+Enter (plain Enter would send).
+    if (li < lines.length - 1) await trustedKey(tabId, "Enter", ["shift"]);
+  }
 }
 
 function hostOf(url) {
@@ -610,26 +918,21 @@ async function downscale(dataUrl, maxWidth) {
 /* --- debugger helpers (always detached when finished) ------------------- */
 
 async function withDebugger(tabId, fn) {
-  await chrome.debugger.attach({ tabId }, "1.3");
-  state.attachedTabs = [...new Set([...state.attachedTabs, tabId])];
-  try {
-    await fn();
-  } finally {
-    try {
-      await chrome.debugger.detach({ tabId });
-    } catch {
-      /* ignore */
-    }
-    state.attachedTabs = state.attachedTabs.filter((id) => id !== tabId);
-  }
+  await ensureDebugger(tabId);
+  await fn();
 }
 
 function sendDebugger(tabId, method, params) {
-  return chrome.debugger.sendCommand({ tabId }, method, params);
+  return cdp(tabId, method, params);
 }
 
 // Clean up if a controlled tab disappears.
 chrome.tabs.onRemoved.addListener((tabId) => {
   if (state.controlledTab === tabId) state.controlledTab = null;
   state.attachedTabs = state.attachedTabs.filter((id) => id !== tabId);
+});
+
+// If you close Chrome's "debugging this browser" bar, forget the attachment.
+chrome.debugger.onDetach.addListener((source) => {
+  state.attachedTabs = state.attachedTabs.filter((id) => id !== source.tabId);
 });
