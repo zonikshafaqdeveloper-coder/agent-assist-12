@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { runVisionLoop } from "./browser.functions";
+import { runVisionLoop, PENDING_PREFIX } from "./browser.functions";
 
 import { callGateway, type JsonSchema } from "./gateway";
 
@@ -44,7 +44,9 @@ const CAPABILITIES = `You are a REAL agent, not a demo. You control the user's r
 RULES for choosing tools:
 - ANY step that needs live/real information from the internet (search, research, prices, news, finding businesses, checking a website, reading a page, comparing products) MUST use tool "browser" and say in detail which site/search to open, e.g. "Open google.com and search 'dentists in Panvel', read the top results". Never use reasoning/write_content to invent facts that should be looked up.
 - Anything on Gmail, Google Maps, Instagram, ChatGPT, Gemini, Claude, Facebook, JustDial, or any other website → tool "browser".
-- generate_image = create pictures (built-in AI). instagram = prepare an Instagram post draft for approval.
+- If the user names a website or app (ChatGPT, Gemini, Claude, Instagram, LinkedIn, YouTube, Facebook, X, Gmail...), do the work ON THAT SITE with tool "browser" — e.g. "make a poster on Gemini" = browser step "Use ai_chat on Gemini to generate the poster and save the images"; "post on Instagram/LinkedIn/YouTube" = browser step "Open instagram.com in a new tab, create a post, upload the saved images, write the caption, then Share" (needs_approval true).
+- Keep a site's whole flow in ONE browser step (open → upload → caption → post), not split into many tiny steps.
+- generate_image = create pictures with the built-in AI (only when no site was named). instagram = prepare an Instagram draft in the app calendar (only when the user did NOT ask to post through the browser).
 - write_content = write final text (captions, emails, reports) using results gathered by earlier browser steps.
 - reasoning = only pure thinking/summarising with no outside info.
 Most real-world tasks should start with one or more browser steps. Do exactly what the user asked — no extra fake steps.
@@ -387,6 +389,66 @@ export const resolveApproval = createServerFn({ method: "POST" })
   })
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
+
+    // Browser step paused before a final click (Share / Post / Send):
+    // approving runs that exact click in your Chrome, then keeps going.
+    const { data: stepRow } = await supabase
+      .from("task_steps")
+      .select("*")
+      .eq("id", data.stepId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    const logs = String(stepRow?.logs ?? "");
+    if (stepRow && logs.startsWith(PENDING_PREFIX)) {
+      if (!data.approve) {
+        await supabase
+          .from("task_steps")
+          .update({ status: "pending", preview: null, result: null, logs: "browser: you said redo", updated_at: new Date().toISOString() })
+          .eq("id", stepRow.id);
+        return { ok: true, status: "pending" };
+      }
+      let pending: { action: string; params: Record<string, unknown>; lines: string[] };
+      try {
+        pending = JSON.parse(logs.slice(PENDING_PREFIX.length));
+      } catch {
+        throw new Error("Could not read the approved action. Run the step again.");
+      }
+      const ctx = await loadContext(supabase, userId);
+      if (ctx.killSwitch) throw new Error("The kill switch is on. Turn it off in Settings to run tasks.");
+      await supabase.from("agent_logs").insert({
+        user_id: userId,
+        task_id: stepRow.task_id,
+        message: `You approved: ${pending.action} in the browser`,
+      });
+      await supabase
+        .from("task_steps")
+        .update({ status: "running", preview: null, logs: "browser: approved, continuing", updated_at: new Date().toISOString() })
+        .eq("id", stepRow.id);
+      await supabase.from("tasks").update({ status: "running" }).eq("id", stepRow.task_id);
+      const { data: task } = await supabase.from("tasks").select("prompt").eq("id", stepRow.task_id).single();
+      const loop = await runVisionLoop({
+        supabase,
+        userId,
+        callGateway: (o) => callGateway({ ...o, userId }),
+        model: ctx.model,
+        brand: ctx.brand,
+        goal: `Overall task: ${task?.prompt ?? ""}\nThis step: ${stepRow.title}. ${stepRow.detail ?? ""}`,
+        taskId: stepRow.task_id,
+        stepId: stepRow.id,
+        maxSteps: ctx.maxSteps,
+        autoApprove: ctx.autoApprove,
+        approvedAction: { action: pending.action, params: pending.params ?? {} },
+        priorLines: [...(pending.lines ?? []), "(you approved the next action)"],
+      });
+      if (loop.status !== "awaiting_approval") {
+        await supabase
+          .from("task_steps")
+          .update({ status: loop.status, result: loop.transcript, logs: "tool: browser", updated_at: new Date().toISOString() })
+          .eq("id", stepRow.id);
+      }
+      return { ok: true, status: loop.status as string };
+    }
+
     const update: {
       status: string;
       preview: string | null;
@@ -407,7 +469,7 @@ export const resolveApproval = createServerFn({ method: "POST" })
       .eq("id", data.stepId)
       .eq("user_id", userId);
     if (error) throw new Error(error.message);
-    return { ok: true };
+    return { ok: true, status: data.approve ? "done" : "pending" };
   });
 
 export const updateStepPlan = createServerFn({ method: "POST" })

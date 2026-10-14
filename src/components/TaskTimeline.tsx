@@ -146,15 +146,25 @@ export function TaskTimeline({ taskId }: { taskId: string }) {
 
   async function approve(step: Step, approveIt: boolean) {
     const edited = previewDraft[step.id] ?? step.preview;
-    await resolve({
+    if (approveIt) toast.info("Approved — the agent is continuing in your browser…");
+    setRunning(true);
+    const res = await resolve({
       data: {
         stepId: step.id,
         approve: approveIt,
         ...(edited ? { editedPreview: edited } : {}),
       },
-    });
+    })
+      .catch((error: unknown) => {
+        toast.error(error instanceof Error ? error.message : "Could not continue.");
+        return null;
+      })
+      .finally(() => setRunning(false));
     queryClient.invalidateQueries({ queryKey: ["task", taskId] });
     toast[approveIt ? "success" : "info"](approveIt ? "Approved." : "Sent back for a redo.");
+    // After a browser approval the agent has already clicked and finished the step,
+    // so carry on with the rest of the task.
+    if (approveIt && res?.status === "done") void runAll();
   }
 
   if (!task) {
