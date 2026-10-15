@@ -50,6 +50,6 @@ async function loop() {
     }
     // ~1.5s polling gives near-instant pickup; the 25s heartbeat is implicit
     // because every sync updates last_seen.
-    await new Promise((r) => setTimeout(r, Date.now() - lastHeartbeat > 25000 ? 200 : 1500));
+    await new Promise((r) => setTimeout(r, Date.now() - lastHeartbeat > 25000 ? 200 : 700));
   }
 }
