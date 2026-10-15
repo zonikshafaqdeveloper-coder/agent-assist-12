@@ -660,10 +660,150 @@
   }
 
   /* ------------------------------------------------------------ */
+  /* Instagram: find the parts of the Create-post flow             */
+  /* ------------------------------------------------------------ */
+
+  const lower = (s) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+
+  function topDialog() {
+    const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible);
+    return dialogs[dialogs.length - 1] ?? null;
+  }
+
+  /** Smallest visible clickable whose text or label exactly matches one of `texts`. */
+  function exactClickable(texts, root) {
+    const wanted = texts.map(lower);
+    const nodes = [
+      ...(root ?? document).querySelectorAll('button, [role="button"], a, [role="link"], [role="menuitem"], div[tabindex="0"], span, div'),
+    ];
+    const hits = nodes.filter((n) => {
+      if (!visible(n)) return false;
+      const t = lower(n.innerText);
+      const a = lower(n.getAttribute("aria-label"));
+      return wanted.includes(t) || wanted.includes(a);
+    });
+    if (!hits.length) return null;
+    // Prefer real buttons, then the smallest box (the actual label, not a wrapper).
+    hits.sort((x, y) => {
+      const bx = x.matches('button, [role="button"], a, [role="link"], [role="menuitem"]') ? 0 : 1;
+      const by = y.matches('button, [role="button"], a, [role="link"], [role="menuitem"]') ? 0 : 1;
+      if (bx !== by) return bx - by;
+      const ax = x.getBoundingClientRect();
+      const ay = y.getBoundingClientRect();
+      return ax.width * ax.height - ay.width * ay.height;
+    });
+    const el = hits[0];
+    return el.closest('button, [role="button"], a, [role="link"], [role="menuitem"]') ?? el;
+  }
+
+  function mark(el, ref) {
+    el.setAttribute("data-agent-ref", String(ref));
+    refs.set(ref, el);
+    return { found: true, ref };
+  }
+
+  function igFind(params) {
+    const dialog = topDialog();
+    let el = null;
+    switch (params.what) {
+      case "create": {
+        const icon = document.querySelector('svg[aria-label="New post"], svg[aria-label="Create"], svg[aria-label="New Post"]');
+        el = icon?.closest('a, [role="link"], [role="button"], button, div[tabindex="0"]') ?? null;
+        if (!el || !visible(el)) el = exactClickable(["create", "new post"]);
+        break;
+      }
+      case "post-menu": {
+        // Small menu that appears after Create: "Post", "Live video", "Ad".
+        const icon = document.querySelector('svg[aria-label="Post"]');
+        el = icon?.closest('a, [role="link"], [role="button"], [role="menuitem"], div[tabindex="0"]') ?? null;
+        if (!el || !visible(el)) el = exactClickable(["post"]);
+        if (el && dialog && dialog.contains(el)) el = null; // never the dialog's own buttons
+        break;
+      }
+      case "select-button":
+        el = dialog ? exactClickable(["select from computer", "select from device"], dialog) : null;
+        break;
+      case "next":
+        el = exactClickable(["next"], dialog ?? document);
+        break;
+      case "share":
+        el = exactClickable(["share", "share post"], dialog ?? document);
+        break;
+      case "ok":
+        el = dialog ? exactClickable(["ok", "got it", "not now"], dialog) : null;
+        break;
+      case "caption": {
+        const root = dialog ?? document;
+        el =
+          root.querySelector('div[contenteditable="true"][aria-label*="caption" i]') ??
+          root.querySelector('textarea[aria-label*="caption" i]') ??
+          root.querySelector('div[contenteditable="true"][role="textbox"]') ??
+          root.querySelector('div[contenteditable="true"]');
+        if (el && !visible(el)) el = null;
+        break;
+      }
+    }
+    if (!el) return { found: false };
+    if (el.getAttribute("aria-disabled") === "true" || el.disabled) return { found: false, disabled: true };
+    return mark(el, 9500);
+  }
+
+  function igFileInput() {
+    document.querySelectorAll("[data-agent-file]").forEach((n) => n.removeAttribute("data-agent-file"));
+    const dialog = topDialog();
+    const inDialog = dialog ? [...dialog.querySelectorAll('input[type="file"]')] : [];
+    const pick = inDialog[0] ?? [...document.querySelectorAll('input[type="file"]')].find((i) => /image|video/.test(i.accept ?? ""));
+    if (!pick) return { found: false };
+    pick.setAttribute("data-agent-file", "1");
+    return { found: true, selector: '[data-agent-file="1"]', multiple: pick.multiple, in_dialog: Boolean(inDialog[0]) };
+  }
+
+  function igState() {
+    const text = lower(document.body?.innerText ?? "").slice(0, 20000);
+    const dialog = topDialog();
+    const dtext = lower(dialog?.innerText ?? "");
+    return {
+      logged_in: !document.querySelector('input[name="username"], input[type="password"]'),
+      dialog_open: Boolean(dialog),
+      dialog_text: dtext.slice(0, 300),
+      sharing: /sharing/.test(dtext),
+      shared: /your (post|reel) has been shared|post shared|reel shared/.test(text),
+      failed: /couldn.t be shared|something went wrong|try again later/.test(dtext),
+    };
+  }
+
+  /* A visible cursor so you can watch where the agent clicks. */
+  function showCursor(params) {
+    let dot = document.getElementById("autopilot-cursor");
+    if (!dot) {
+      dot = document.createElement("div");
+      dot.id = "autopilot-cursor";
+      dot.style.cssText =
+        "position:fixed;z-index:2147483647;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;" +
+        "border:3px solid #10b981;background:rgba(16,185,129,.25);pointer-events:none;" +
+        "transition:left .18s ease-out,top .18s ease-out,transform .15s;left:50%;top:50%;";
+      document.documentElement.appendChild(dot);
+    }
+    dot.style.left = `${params.x}px`;
+    dot.style.top = `${params.y}px`;
+    if (params.press) {
+      dot.style.transform = "scale(.6)";
+      setTimeout(() => (dot.style.transform = "scale(1)"), 160);
+    }
+    clearTimeout(showCursor.t);
+    showCursor.t = setTimeout(() => dot.remove(), 4000);
+    return { ok: true };
+  }
+
+  /* ------------------------------------------------------------ */
   /* Message router                                                */
   /* ------------------------------------------------------------ */
 
   const JOBS = {
+    "ig-find": igFind,
+    "ig-file-input": igFileInput,
+    "ig-state": igState,
+    cursor: showCursor,
     snapshot: () => snapshot(),
     "mark-refs": () => markRefs(),
     "unmark-refs": () => unmarkRefs(),
