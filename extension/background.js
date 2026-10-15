@@ -382,7 +382,7 @@ async function waitForLoad(tabId, timeout = 20000) {
   }
 }
 
-const humanPause = () => new Promise((r) => setTimeout(r, 120 + Math.random() * 380));
+const humanPause = () => new Promise((r) => setTimeout(r, 60 + Math.random() * 140));
 
 async function execute(action, params, command) {
   // --- tabs and navigation -------------------------------------------------
@@ -502,32 +502,17 @@ async function execute(action, params, command) {
     await showBanner(tab);
     const ids = Array.isArray(params.asset_ids) ? params.asset_ids : params.asset_id ? [params.asset_id] : [];
     if (!ids.length) throw new Error("upload_file_to_input: pass asset_ids (from the Media Library / capture_images)");
-    const files = [];
-    for (const id of ids.slice(0, 10)) {
-      const signed = await api("/api/public/extension/media", { mode: "download", asset_id: id });
-      const blob = await (await fetch(signed.download_url)).blob();
-      files.push({ id, dataUrl: await blobToDataUrl(blob), filename: signed.filename, type: blob.type || "image/jpeg", url: signed.download_url });
-    }
     const target = await inPage(tab, "find-file-input", { ref: params.ref, selector: params.selector });
     if (target?.error) throw new Error(target.error);
-    const res = await inPage(tab, "set-file-input", { selector: target.selector, files });
-    if (!res?.ok) {
-      // Fallback: save the files to Downloads, then hand the real paths to the
-      // page's file input through the debugger protocol.
-      const paths = [];
-      for (const f of files) {
-        const dlId = await chrome.downloads.download({ url: f.url, filename: `AutoPilot/${f.filename}`, conflictAction: "overwrite" });
-        paths.push(await waitForDownload(dlId));
-      }
-      await withDebugger(tab.id, async () => {
-        const doc = await sendDebugger(tab.id, "DOM.getDocument", { depth: -1, pierce: true });
-        const node = await sendDebugger(tab.id, "DOM.querySelector", { nodeId: doc.root.nodeId, selector: target.selector });
-        await sendDebugger(tab.id, "DOM.setFileInputFiles", { nodeId: node.nodeId, files: paths });
-      });
-    }
-    await sleep(1500);
+    const files = await loadAssetFiles(ids);
+    await attachFiles(tab, target.selector, files);
+    await sleep(900);
     return withPage(tab, { uploaded: files.length });
   }
+
+  // --- Instagram: whole Create-post flow, stops right before Share --------
+  if (action === "instagram_post") return instagramPost(params);
+  if (action === "instagram_share") return instagramShare();
 
   if (action === "paste_image_to_clipboard") {
     const tab = await requireAllowedTab();
@@ -578,7 +563,7 @@ async function execute(action, params, command) {
     }
     if (action === "click") {
       await trustedClick(tab.id, spot.x, spot.y);
-      await sleep(800);
+      await sleep(450);
       const interrupt = (await inPage(tab, "snapshot", {}).catch(() => null))?.interrupt;
       if (interrupt) throw new Error(`${interrupt}: please handle this screen yourself, then press Continue`);
       return withPage(tab, { clicked: spot.label });
@@ -651,6 +636,155 @@ async function withPage(tab, res) {
   const fresh = await chrome.tabs.get(tab.id).catch(() => tab);
   const page = await inPage(fresh, "snapshot", {}).catch(() => null);
   return { ...(res ?? {}), url: fresh.url, title: fresh.title, page, __domain: hostOf(fresh.url) };
+}
+
+/** Downloads Media Library files (in parallel) so they can go into a file input. */
+async function loadAssetFiles(ids) {
+  return Promise.all(
+    ids.slice(0, 10).map(async (id) => {
+      const signed = await api("/api/public/extension/media", { mode: "download", asset_id: id });
+      const blob = await (await fetch(signed.download_url)).blob();
+      return { id, dataUrl: await blobToDataUrl(blob), filename: signed.filename, type: blob.type || "image/jpeg", url: signed.download_url };
+    }),
+  );
+}
+
+/** Puts files into a page's file input: in-page first, then the debugger route. */
+async function attachFiles(tab, selector, files) {
+  const res = await inPage(tab, "set-file-input", { selector, files }).catch(() => null);
+  if (res?.ok) return;
+  const paths = [];
+  for (const f of files) {
+    const dlId = await chrome.downloads.download({ url: f.url, filename: `AutoPilot/${f.filename}`, conflictAction: "overwrite" });
+    paths.push(await waitForDownload(dlId));
+  }
+  const doc = await cdp(tab.id, "DOM.getDocument", { depth: -1, pierce: true });
+  const node = await cdp(tab.id, "DOM.querySelector", { nodeId: doc.root.nodeId, selector });
+  await cdp(tab.id, "DOM.setFileInputFiles", { nodeId: node.nodeId, files: paths });
+}
+
+/** Waits until the page reports `what` (an Instagram part), then clicks it for real. */
+async function igClick(tab, what, timeout = 10000, optional = false) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    if (state.killFlag) throw new Error("stopped_by_user");
+    const hit = await inPage(tab, "ig-find", { what }).catch(() => null);
+    if (hit?.found) {
+      const spot = await inPage(tab, "locate", { ref: hit.ref });
+      if (!spot?.error) {
+        await trustedClick(tab.id, spot.x, spot.y);
+        return true;
+      }
+    }
+    if (Date.now() > deadline) {
+      if (optional) return false;
+      throw new Error(`instagram: could not find the "${what}" button${hit?.disabled ? " (it is greyed out)" : ""}`);
+    }
+    await sleep(350);
+  }
+}
+
+async function igWait(tab, check, timeout) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    if (state.killFlag) throw new Error("stopped_by_user");
+    const st = await inPage(tab, "ig-state", {}).catch(() => null);
+    if (st && check(st)) return st;
+    if (Date.now() > deadline) return st;
+    await sleep(400);
+  }
+}
+
+async function instagramTab() {
+  const [existing] = await chrome.tabs.query({ url: ["*://www.instagram.com/*", "*://instagram.com/*"] });
+  let tab;
+  if (existing) {
+    tab = await chrome.tabs.update(existing.id, { active: true });
+    await chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
+  } else {
+    tab = await chrome.tabs.create({ url: "https://www.instagram.com/", active: true });
+    await groupTab(tab.id);
+  }
+  await waitForLoad(tab.id).catch(() => {});
+  await save({ controlledTab: tab.id });
+  const fresh = await chrome.tabs.get(tab.id);
+  await showBanner(fresh);
+  return fresh;
+}
+
+async function instagramPost(params) {
+  const ids = Array.isArray(params.asset_ids) ? params.asset_ids : params.asset_id ? [params.asset_id] : [];
+  if (!ids.length) throw new Error("instagram_post: pass asset_ids (the pictures to post)");
+  const filesPromise = loadAssetFiles(ids); // download while Instagram opens
+  filesPromise.catch(() => {});
+  const tab = await instagramTab();
+
+  const st = await igWait(tab, (s) => s.logged_in, 4000);
+  if (st && !st.logged_in) throw new Error("login_page_detected: please log in to Instagram in this tab, then run the step again");
+
+  // Open Create → Post, unless the upload dialog is already showing.
+  let input = await inPage(tab, "ig-file-input", {}).catch(() => null);
+  if (!input?.in_dialog) {
+    await igClick(tab, "create", 15000);
+    await sleep(700);
+    await igClick(tab, "post-menu", 2500, true);
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      input = await inPage(tab, "ig-file-input", {}).catch(() => null);
+      if (input?.found && input.in_dialog) break;
+      if (Date.now() > deadline) {
+        if (input?.found) break;
+        throw new Error("instagram: the Create post window did not open");
+      }
+      await sleep(350);
+    }
+  }
+
+  const files = await filesPromise;
+  await attachFiles(tab, input.selector, input.multiple ? files : files.slice(0, 1));
+
+  // Crop screen → Next, filters screen → Next. Dismiss any "OK" tips first.
+  await sleep(1200);
+  await igClick(tab, "ok", 800, true);
+  await igClick(tab, "next", 25000);
+  await sleep(900);
+  await igClick(tab, "next", 10000);
+  await sleep(900);
+
+  const caption = String(params.caption ?? "").trim();
+  if (caption) {
+    const deadline = Date.now() + 8000;
+    let box = null;
+    while (!box) {
+      const hit = await inPage(tab, "ig-find", { what: "caption" }).catch(() => null);
+      if (hit?.found) box = hit;
+      else if (Date.now() > deadline) throw new Error("instagram: caption box not found");
+      else await sleep(300);
+    }
+    const spot = await inPage(tab, "locate", { ref: box.ref });
+    if (spot?.error) throw new Error(spot.error);
+    await trustedType(tab.id, spot, caption.slice(0, 2200), true);
+    await sleep(300);
+  }
+
+  const ready = await inPage(tab, "ig-find", { what: "share" }).catch(() => null);
+  return withPage(tab, {
+    ready_to_share: Boolean(ready?.found),
+    uploaded: files.length,
+    caption_typed: Boolean(caption),
+    note: "Everything is filled in. Next: instagram_share (needs approval).",
+  });
+}
+
+async function instagramShare() {
+  const tab = await instagramTab();
+  await igClick(tab, "share", 8000);
+  const st = await igWait(tab, (s) => s.shared || s.failed, 90000);
+  if (st?.failed) throw new Error("instagram: Instagram said the post could not be shared — check the tab");
+  if (!st?.shared) return withPage(tab, { shared: "unknown", note: "Clicked Share; Instagram has not confirmed yet — check the tab" });
+  await sleep(500);
+  await igClick(tab, "ok", 1000, true);
+  return withPage(tab, { shared: true });
 }
 
 async function waitForDownload(id, timeout = 60000) {
@@ -822,11 +956,26 @@ async function cdp(tabId, method, params) {
   }
 }
 
+const lastMouse = new Map();
+
+/** Real mouse: glides to the point (so hover menus open), then presses. */
 async function trustedClick(tabId, x, y) {
-  await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-  await sleep(40 + Math.random() * 80);
+  const from = lastMouse.get(tabId) ?? { x: x - 60, y: y - 40 };
+  chrome.tabs.sendMessage(tabId, { __autopilot: true, job: "cursor", payload: { x, y } }).catch(() => {});
+  for (let i = 1; i <= 4; i++) {
+    const t = i / 4;
+    await cdp(tabId, "Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: Math.round(from.x + (x - from.x) * t),
+      y: Math.round(from.y + (y - from.y) * t),
+    });
+    await sleep(12);
+  }
+  lastMouse.set(tabId, { x, y });
+  await sleep(30 + Math.random() * 40);
+  chrome.tabs.sendMessage(tabId, { __autopilot: true, job: "cursor", payload: { x, y, press: true } }).catch(() => {});
   await cdp(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
-  await sleep(30 + Math.random() * 60);
+  await sleep(30 + Math.random() * 40);
   await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
 }
 
@@ -862,7 +1011,7 @@ async function trustedKey(tabId, key, modifiers) {
 async function trustedType(tabId, spot, text, clearFirst) {
   // Focus with a real click.
   await trustedClick(tabId, spot.x, spot.y);
-  await sleep(200);
+  await sleep(120);
   if (clearFirst) {
     const platform = await chrome.runtime.getPlatformInfo();
     await trustedKey(tabId, "a", [platform.os === "mac" ? "meta" : "ctrl"]);
@@ -873,10 +1022,10 @@ async function trustedType(tabId, spot, text, clearFirst) {
   for (let li = 0; li < lines.length; li++) {
     const line = lines[li];
     for (let i = 0; i < line.length; ) {
-      const size = 3 + Math.floor(Math.random() * 6);
+      const size = 8 + Math.floor(Math.random() * 10);
       await cdp(tabId, "Input.insertText", { text: line.slice(i, i + size) });
       i += size;
-      await sleep(20 + Math.random() * 60);
+      await sleep(8 + Math.random() * 25);
     }
     // New line inside chat boxes: Shift+Enter (plain Enter would send).
     if (li < lines.length - 1) await trustedKey(tabId, "Enter", ["shift"]);
