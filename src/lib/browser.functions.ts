@@ -35,6 +35,8 @@ export const BROWSER_ACTIONS = [
   "run_macro",
   "ai_chat",
   "capture_images",
+  "instagram_post",
+  "instagram_share",
 ] as const;
 
 /** Slow actions get more time before the app gives up on the browser. */
@@ -42,6 +44,8 @@ const ACTION_TIMEOUTS: Record<string, number> = {
   ai_chat: 300_000,
   capture_images: 120_000,
   upload_file_to_input: 120_000,
+  instagram_post: 180_000,
+  instagram_share: 120_000,
   open_url: 45_000,
   new_tab: 45_000,
   wait_for: 40_000,
@@ -51,6 +55,8 @@ const ACTION_TIMEOUTS: Record<string, number> = {
 
 /** Actions that change the outside world and always need the approval gate. */
 const IRREVERSIBLE_MACROS = ["share", "post", "send", "publish"];
+/** Built-in actions that always publish something. */
+const ALWAYS_IRREVERSIBLE = new Set(["instagram_share"]);
 
 type Supa = { from: (t: string) => any };
 
@@ -149,7 +155,7 @@ async function dispatch(
   const deadline = Date.now() + timeout;
 
   for (;;) {
-    await new Promise((r) => setTimeout(r, 700));
+    await new Promise((r) => setTimeout(r, 400));
     const { data: row } = await supabase
       .from("browser_commands")
       .select("status,result,error")
@@ -328,6 +334,7 @@ export async function runVisionLoop(args: {
       const needsApproval =
         !args.autoApprove &&
         (decision.irreversible ||
+          ALWAYS_IRREVERSIBLE.has(decision.action) ||
           (decision.action === "run_macro" &&
             IRREVERSIBLE_MACROS.some((m) => String(params["name"] ?? "").includes(m))));
 
