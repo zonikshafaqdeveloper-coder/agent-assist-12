@@ -402,8 +402,8 @@ export async function runVisionLoop(args: {
       lastFailSig = "";
     }
 
-    // Human-like pacing between actions.
-    await new Promise((r) => setTimeout(r, 300 + Math.random() * 500));
+    // Short pause between actions (fast, still human-paced).
+    await new Promise((r) => setTimeout(r, 100 + Math.random() * 150));
   }
 
   await finalScreenshot(supabase, userId, device.id, args);
@@ -423,6 +423,8 @@ ACTIONS (params is a JSON object encoded as a string):
 - press_key {"key":"Enter"|"Escape"|"Tab"|"ArrowDown"...,"modifiers":["ctrl"|"shift"|"meta"]}
 - scroll {"direction":"down"|"up"}  wait_for {"ms":3000} or {"text"}
 - ai_chat {"site":"chatgpt"|"gemini"|"claude","prompt","want_images":true|false} — BEST way to use ChatGPT/Gemini/Claude: opens it in a new tab, types and SENDS the prompt, waits for the full answer and saves any generated pictures to the Media Library. Returns reply_text and asset_ids.
+- instagram_post {"asset_ids":[...],"caption"} — BEST way to post on Instagram: opens instagram.com (reuses an open tab), clicks Create → Post, uploads the pictures, presses Next twice and types the caption. Stops right before Share.
+- instagram_share {} — clicks the final "Share" on Instagram and waits until Instagram confirms. ALWAYS irreversible=true.
 - capture_images {} — save the big pictures on the current page to the Media Library, returns asset_ids.
 - upload_file_to_input {"asset_ids":[...],"ref"?} — attach Media Library pictures to the page's file input (finds the hidden input itself). Use after opening the site's upload / create dialog.
 - download_file {"url"|"ref"}  list_tabs {}  switch_tab {"tab_id"}  go_back {}
@@ -430,7 +432,7 @@ ACTIONS (params is a JSON object encoded as a string):
 
 PLAYBOOKS (adapt if the UI differs — always trust the element list):
 - Make a picture / poster with ChatGPT or Gemini: ai_chat with want_images:true and a detailed prompt. Then use the returned asset_ids. Never try to type into ChatGPT/Gemini/Claude by hand — use ai_chat.
-- Instagram post (instagram.com): open_url instagram.com new_tab → click "New post"/"Create" (sidebar) → click "Post" if a menu appears → upload_file_to_input with the asset_ids → click "Next" → click "Next" → type the caption into "Write a caption..." → click "Share" (irreversible=true).
+- Instagram post: instagram_post {"asset_ids":[...],"caption":"..."} → instagram_share {} (irreversible=true) → finish. Only if instagram_post fails twice, do it by hand: click "Create" → "Post" → upload_file_to_input → click "Next" → click "Next" → type into "Write a caption..." → click "Share" (irreversible=true).
 - LinkedIn post (linkedin.com/feed): click "Start a post" → for pictures click "Add media"/"Photo" then upload_file_to_input → "Next" → type the text into the editor → click "Post" (irreversible=true).
 - YouTube (studio.youtube.com): "Create" → "Upload videos" → upload_file_to_input → fill title/description → Next ×3 → choose visibility → "Publish"/"Save" (irreversible=true). For a community post: youtube.com/@channel/community → write → "Post" (irreversible=true).
 - Facebook / X / others: find the composer, type, attach media with upload_file_to_input, final button is irreversible.
