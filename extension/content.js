@@ -677,10 +677,12 @@
       ...(root ?? document).querySelectorAll('button, [role="button"], a, [role="link"], [role="menuitem"], div[tabindex="0"], span, div'),
     ];
     const hits = nodes.filter((n) => {
-      if (!visible(n)) return false;
-      const t = lower(n.innerText);
+      const raw = n.textContent ?? "";
       const a = lower(n.getAttribute("aria-label"));
-      return wanted.includes(t) || wanted.includes(a);
+      if (raw.length > 40 && !wanted.includes(a)) return false; // cheap pre-filter
+      const t = lower(raw);
+      if (!wanted.includes(t) && !wanted.includes(a)) return false;
+      return visible(n);
     });
     if (!hits.length) return null;
     // Prefer real buttons, then the smallest box (the actual label, not a wrapper).
