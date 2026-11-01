@@ -37,6 +37,8 @@ export const BROWSER_ACTIONS = [
   "capture_images",
   "instagram_post",
   "instagram_share",
+  "linkedin_post",
+  "linkedin_share",
 ] as const;
 
 /** Slow actions get more time before the app gives up on the browser. */
@@ -46,6 +48,8 @@ const ACTION_TIMEOUTS: Record<string, number> = {
   upload_file_to_input: 120_000,
   instagram_post: 180_000,
   instagram_share: 120_000,
+  linkedin_post: 180_000,
+  linkedin_share: 120_000,
   open_url: 45_000,
   new_tab: 45_000,
   wait_for: 40_000,
@@ -56,7 +60,7 @@ const ACTION_TIMEOUTS: Record<string, number> = {
 /** Actions that change the outside world and always need the approval gate. */
 const IRREVERSIBLE_MACROS = ["share", "post", "send", "publish"];
 /** Built-in actions that always publish something. */
-const ALWAYS_IRREVERSIBLE = new Set(["instagram_share"]);
+const ALWAYS_IRREVERSIBLE = new Set(["instagram_share", "linkedin_share"]);
 
 type Supa = { from: (t: string) => any };
 
