@@ -375,7 +375,14 @@ export async function runVisionLoop(args: {
         return { status: "awaiting_approval", transcript: preview };
       }
     }
+    const wasApproved = Boolean(pendingApproved);
     pendingApproved = null;
+
+    const irreversibleAction =
+      wasApproved ||
+      ALWAYS_IRREVERSIBLE.has(decision.action) ||
+      (decision.action === "run_macro" &&
+        IRREVERSIBLE_MACROS.some((m) => String(params["name"] ?? "").includes(m)));
 
     const outcome = await dispatch(supabase, userId, device.id, decision.action, params, {
       taskId: args.taskId,
