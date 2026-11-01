@@ -275,6 +275,9 @@ export async function runVisionLoop(args: {
   let pendingApproved = args.approvedAction ?? null;
   let failStreak = 0;
   let lastFailSig = "";
+  // After a post/share/send we refuse the first "done" until the page proves it.
+  let mustVerify = false;
+  let verifyNudges = 0;
 
   for (let i = 0; i < Math.max(1, args.maxSteps); i++) {
     const { data: task } = await supabase.from("tasks").select("status").eq("id", args.taskId).single();
@@ -324,9 +327,24 @@ export async function runVisionLoop(args: {
       }
 
       if (decision.done || decision.action === "finish") {
-        lines.push(`Finished: ${decision.summary}`);
-        await finalScreenshot(supabase, userId, device.id, args);
-        return { status: "done", transcript: lines.join("\n") };
+        if (mustVerify && verifyNudges < 2) {
+          // The agent wants to finish right after publishing: force one look.
+          verifyNudges++;
+          mustVerify = false;
+          lines.push("Verifying that the last publish actually went out…");
+          decision = {
+            thought: "I must verify the publish before finishing.",
+            action: "get_page_snapshot",
+            params: "{}",
+            irreversible: false,
+            done: false,
+            summary: "",
+          };
+        } else {
+          lines.push(`Finished: ${decision.summary}`);
+          await finalScreenshot(supabase, userId, device.id, args);
+          return { status: "done", transcript: lines.join("\n") };
+        }
       }
 
       try {
