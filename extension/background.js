@@ -514,6 +514,10 @@ async function execute(action, params, command) {
   if (action === "instagram_post") return instagramPost(params);
   if (action === "instagram_share") return instagramShare();
 
+  // --- LinkedIn: whole Create-post flow, stops right before Post ----------
+  if (action === "linkedin_post") return linkedinPost(params);
+  if (action === "linkedin_share") return linkedinShare();
+
   if (action === "paste_image_to_clipboard") {
     const tab = await requireAllowedTab();
     const signed = await api("/api/public/extension/media", { mode: "download", asset_id: params.asset_id });
@@ -532,9 +536,29 @@ async function execute(action, params, command) {
   if (action === "capture_images") {
     const tab = await requireAllowedTab();
     const list = params.src ? { images: [params.src] } : await inPage(tab, "page-images", {});
-    const ids = await uploadImages(tab, (list?.images ?? []).slice(-(params.max ?? 4)), command);
+    const srcs = [...new Set((list?.images ?? []).slice(-(params.max ?? 6)))];
+    const ids = await uploadImages(tab, srcs, command);
     if (!ids.length) throw new Error("capture_images: no big images found on this page");
-    return { asset_ids: ids, __domain: hostOf(tab.url) };
+    // Also save the real image files to the user's Downloads folder.
+    let downloaded = 0;
+    if (params.download_to_disk !== false) {
+      for (let i = 0; i < srcs.length; i++) {
+        try {
+          const ext = (srcs[i].split("?")[0].match(/\.(png|jpe?g|webp|gif)$/i)?.[1] ?? "png")
+            .toLowerCase()
+            .replace("jpeg", "jpg");
+          await chrome.downloads.download({
+            url: srcs[i],
+            filename: `AutoPilot/captured-${Date.now()}-${i + 1}.${ext}`,
+            conflictAction: "uniquify",
+          });
+          downloaded++;
+        } catch {
+          /* some hosts block direct downloads; the Media Library copy still worked */
+        }
+      }
+    }
+    return { asset_ids: ids, downloaded_files: downloaded, __domain: hostOf(tab.url) };
   }
 
   // --- ChatGPT / Gemini / Claude: type a prompt, send, wait, collect -------
@@ -787,6 +811,131 @@ async function instagramShare() {
   return withPage(tab, { shared: true });
 }
 
+/* ------------------------- LinkedIn one-shot flow ------------------------ */
+
+async function linkedinTab() {
+  const [existing] = await chrome.tabs.query({ url: ["*://www.linkedin.com/*"] });
+  let tab;
+  if (existing) {
+    tab = await chrome.tabs.update(existing.id, { active: true });
+    await chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
+  } else {
+    tab = await chrome.tabs.create({ url: "https://www.linkedin.com/feed/", active: true });
+    await groupTab(tab.id);
+  }
+  await waitForLoad(tab.id).catch(() => {});
+  await save({ controlledTab: tab.id });
+  const fresh = await chrome.tabs.get(tab.id);
+  await showBanner(fresh);
+  return fresh;
+}
+
+/** Waits until the page reports `what` (a LinkedIn part), then clicks it for real. */
+async function liClick(tab, what, timeout = 10000, optional = false) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    if (state.killFlag) throw new Error("stopped_by_user");
+    const hit = await inPage(tab, "li-find", { what }).catch(() => null);
+    if (hit?.found) {
+      const spot = await inPage(tab, "locate", { ref: hit.ref });
+      if (!spot?.error) {
+        await trustedClick(tab.id, spot.x, spot.y);
+        return true;
+      }
+    }
+    if (Date.now() > deadline) {
+      if (optional) return false;
+      throw new Error(`linkedin: could not find the "${what}" button${hit?.disabled ? " (it is greyed out)" : ""}`);
+    }
+    await sleep(350);
+  }
+}
+
+async function linkedinPost(params) {
+  const ids = Array.isArray(params.asset_ids) ? params.asset_ids : params.asset_id ? [params.asset_id] : [];
+  const text = String(params.text ?? params.caption ?? "").trim();
+  if (!ids.length && !text) throw new Error("linkedin_post: pass asset_ids and/or text (the pictures and the post text)");
+  const filesPromise = ids.length ? loadAssetFiles(ids) : null; // download while LinkedIn opens
+  filesPromise?.catch(() => {});
+  const tab = await linkedinTab();
+
+  const st = await inPage(tab, "li-state", {}).catch(() => null);
+  if (st && !st.logged_in) throw new Error("login_page_detected: please log in to LinkedIn in this tab, then run the step again");
+
+  // Open the "Start a post" composer, unless it is already open.
+  let dialogOpen = (await inPage(tab, "li-state", {}).catch(() => null))?.dialog_open;
+  if (!dialogOpen) {
+    await liClick(tab, "start", 15000);
+    await sleep(1000);
+  }
+
+  // Attach pictures through the media picker (skip for text-only posts).
+  if (ids.length) {
+    await liClick(tab, "media", 12000, true);
+    await sleep(800);
+    let input = null;
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      input = await inPage(tab, "li-file-input", {}).catch(() => null);
+      if (input?.found) break;
+      if (Date.now() > deadline) {
+        // Fallback: any image file input on the page.
+        const any = await inPage(tab, "find-file-input", {}).catch(() => null);
+        if (any?.selector) input = { found: true, selector: any.selector, multiple: any.multiple };
+        if (input) break;
+        throw new Error("linkedin: the photo picker did not open");
+      }
+      await sleep(350);
+    }
+    const files = await filesPromise;
+    await attachFiles(tab, input.selector, input.multiple ? files : files.slice(0, 1));
+    await sleep(1500);
+    await liClick(tab, "done", 90000); // waits until LinkedIn finishes processing
+    await sleep(900);
+  }
+
+  if (text) {
+    const hit = await inPage(tab, "li-find", { what: "editor" }).catch(() => null);
+    if (!hit?.found) throw new Error("linkedin: the text editor is not open");
+    const spot = await inPage(tab, "locate", { ref: hit.ref });
+    if (spot?.error) throw new Error(spot.error);
+    await trustedType(tab.id, spot, text.slice(0, 3000), true);
+    await sleep(400);
+  }
+
+  const ready = await inPage(tab, "li-find", { what: "post" }).catch(() => null);
+  return withPage(tab, {
+    ready_to_post: Boolean(ready?.found && !ready?.disabled),
+    attached: ids.length,
+    text_typed: Boolean(text),
+    note: "Everything is filled in. Next: linkedin_share (needs approval).",
+  });
+}
+
+async function linkedinShare() {
+  const tab = await linkedinTab();
+  await liClick(tab, "post", 8000);
+  const started = Date.now();
+  const deadline = started + 90000;
+  let st = null;
+  for (;;) {
+    if (state.killFlag) throw new Error("stopped_by_user");
+    await sleep(700);
+    st = await inPage(tab, "li-state", {}).catch(() => null);
+    if (st?.success) break;
+    if (st && !st.dialog_open && !st.uploading && Date.now() - started > 3000) break; // composer closed
+    if (Date.now() > deadline) break;
+  }
+  if (st?.dialog_open) throw new Error("linkedin: the post window is still open — the Post button may not have worked; check the tab");
+  if (!st?.success) {
+    return withPage(tab, {
+      posted: "unknown",
+      note: "Clicked Post; LinkedIn has not confirmed yet — verify on the page before finishing.",
+    });
+  }
+  return withPage(tab, { posted: true });
+}
+
 async function waitForDownload(id, timeout = 60000) {
   const deadline = Date.now() + timeout;
   for (;;) {
@@ -907,7 +1056,7 @@ async function aiChat(params, command) {
   if (wantImages || (status?.images?.length ?? 0) > 0) {
     let srcs = status?.images ?? [];
     if (!srcs.length) srcs = (await inPage(tab, "page-images", {}).catch(() => ({ images: [] })))?.images ?? [];
-    assetIds = await uploadImages(tab, srcs.slice(-(params.max_images ?? 4)), command);
+    assetIds = await uploadImages(tab, [...new Set(srcs)].slice(-(params.max_images ?? 6)), command);
   }
 
   return {

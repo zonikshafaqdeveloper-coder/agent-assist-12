@@ -37,6 +37,8 @@ export const BROWSER_ACTIONS = [
   "capture_images",
   "instagram_post",
   "instagram_share",
+  "linkedin_post",
+  "linkedin_share",
 ] as const;
 
 /** Slow actions get more time before the app gives up on the browser. */
@@ -46,6 +48,8 @@ const ACTION_TIMEOUTS: Record<string, number> = {
   upload_file_to_input: 120_000,
   instagram_post: 180_000,
   instagram_share: 120_000,
+  linkedin_post: 180_000,
+  linkedin_share: 120_000,
   open_url: 45_000,
   new_tab: 45_000,
   wait_for: 40_000,
@@ -56,7 +60,7 @@ const ACTION_TIMEOUTS: Record<string, number> = {
 /** Actions that change the outside world and always need the approval gate. */
 const IRREVERSIBLE_MACROS = ["share", "post", "send", "publish"];
 /** Built-in actions that always publish something. */
-const ALWAYS_IRREVERSIBLE = new Set(["instagram_share"]);
+const ALWAYS_IRREVERSIBLE = new Set(["instagram_share", "linkedin_share"]);
 
 type Supa = { from: (t: string) => any };
 
@@ -271,6 +275,9 @@ export async function runVisionLoop(args: {
   let pendingApproved = args.approvedAction ?? null;
   let failStreak = 0;
   let lastFailSig = "";
+  // After a post/share/send we refuse the first "done" until the page proves it.
+  let mustVerify = false;
+  let verifyNudges = 0;
 
   for (let i = 0; i < Math.max(1, args.maxSteps); i++) {
     const { data: task } = await supabase.from("tasks").select("status").eq("id", args.taskId).single();
@@ -320,9 +327,24 @@ export async function runVisionLoop(args: {
       }
 
       if (decision.done || decision.action === "finish") {
-        lines.push(`Finished: ${decision.summary}`);
-        await finalScreenshot(supabase, userId, device.id, args);
-        return { status: "done", transcript: lines.join("\n") };
+        if (mustVerify && verifyNudges < 2) {
+          // The agent wants to finish right after publishing: force one look.
+          verifyNudges++;
+          mustVerify = false;
+          lines.push("Verifying that the last publish actually went out…");
+          decision = {
+            thought: "I must verify the publish before finishing.",
+            action: "get_page_snapshot",
+            params: "{}",
+            irreversible: false,
+            done: false,
+            summary: "",
+          };
+        } else {
+          lines.push(`Finished: ${decision.summary}`);
+          await finalScreenshot(supabase, userId, device.id, args);
+          return { status: "done", transcript: lines.join("\n") };
+        }
       }
 
       try {
@@ -353,7 +375,14 @@ export async function runVisionLoop(args: {
         return { status: "awaiting_approval", transcript: preview };
       }
     }
+    const wasApproved = Boolean(pendingApproved);
     pendingApproved = null;
+
+    const irreversibleAction =
+      wasApproved ||
+      ALWAYS_IRREVERSIBLE.has(decision.action) ||
+      (decision.action === "run_macro" &&
+        IRREVERSIBLE_MACROS.some((m) => String(params["name"] ?? "").includes(m)));
 
     const outcome = await dispatch(supabase, userId, device.id, decision.action, params, {
       taskId: args.taskId,
@@ -367,10 +396,19 @@ export async function runVisionLoop(args: {
         outcome.error ? ` (${outcome.error.slice(0, 200)})` : ""
       }${keyFacts(outcome.result)}`,
     );
-    lastObservation =
+    let baseObservation =
       outcome.status === "done"
         ? `${decision.action} succeeded.\n${resultText}`
         : `${decision.action} FAILED: ${outcome.error ?? "failed"}\nTry a different ref/selector or approach.\n${resultText}`;
+    if (irreversibleAction && outcome.status === "done") {
+      mustVerify = true;
+      verifyNudges = 0;
+      baseObservation +=
+        "\nYou just POSTED/SHARED/SENT something for real. Before finishing, VERIFY on the page (get_page_snapshot or read_page_text) that the new post/message is actually visible or a success confirmation is shown. If it is not there, it did NOT go out — fix it and try again.";
+    } else if (decision.action === "get_page_snapshot" || decision.action === "read_page_text") {
+      mustVerify = false;
+    }
+    lastObservation = baseObservation;
 
     // Screenshots land on the step so the timeline can show them.
     const shot = (outcome.result as { screenshot_data_url?: string } | null)?.screenshot_data_url;
@@ -425,6 +463,8 @@ ACTIONS (params is a JSON object encoded as a string):
 - ai_chat {"site":"chatgpt"|"gemini"|"claude","prompt","want_images":true|false} — BEST way to use ChatGPT/Gemini/Claude: opens it in a new tab, types and SENDS the prompt, waits for the full answer and saves any generated pictures to the Media Library. Returns reply_text and asset_ids.
 - instagram_post {"asset_ids":[...],"caption"} — BEST way to post on Instagram: opens instagram.com (reuses an open tab), clicks Create → Post, uploads the pictures, presses Next twice and types the caption. Stops right before Share.
 - instagram_share {} — clicks the final "Share" on Instagram and waits until Instagram confirms. ALWAYS irreversible=true.
+- linkedin_post {"asset_ids":[...],"text"} — BEST way to post on LinkedIn: opens linkedin.com/feed (reuses an open tab), clicks "Start a post", attaches the pictures through the media picker, types the text. Stops right before Post.
+- linkedin_share {} — clicks the final "Post" on LinkedIn and waits until the post is live. ALWAYS irreversible=true.
 - capture_images {} — save the big pictures on the current page to the Media Library, returns asset_ids.
 - upload_file_to_input {"asset_ids":[...],"ref"?} — attach Media Library pictures to the page's file input (finds the hidden input itself). Use after opening the site's upload / create dialog.
 - download_file {"url"|"ref"}  list_tabs {}  switch_tab {"tab_id"}  go_back {}
@@ -433,17 +473,20 @@ ACTIONS (params is a JSON object encoded as a string):
 PLAYBOOKS (adapt if the UI differs — always trust the element list):
 - Make a picture / poster with ChatGPT or Gemini: ai_chat with want_images:true and a detailed prompt. Then use the returned asset_ids. Never try to type into ChatGPT/Gemini/Claude by hand — use ai_chat.
 - Instagram post: instagram_post {"asset_ids":[...],"caption":"..."} → instagram_share {} (irreversible=true) → finish. Only if instagram_post fails twice, do it by hand: click "Create" → "Post" → upload_file_to_input → click "Next" → click "Next" → type into "Write a caption..." → click "Share" (irreversible=true).
-- LinkedIn post (linkedin.com/feed): click "Start a post" → for pictures click "Add media"/"Photo" then upload_file_to_input → "Next" → type the text into the editor → click "Post" (irreversible=true).
+- LinkedIn post: linkedin_post {"asset_ids":[...],"text":"..."} (omit asset_ids for a text-only post) → linkedin_share {} (irreversible=true) → finish. Only if linkedin_post fails twice, do it by hand: click "Start a post" → click "Add media" → upload_file_to_input → click "Done" → type into the editor → click "Post" (irreversible=true).
 - YouTube (studio.youtube.com): "Create" → "Upload videos" → upload_file_to_input → fill title/description → Next ×3 → choose visibility → "Publish"/"Save" (irreversible=true). For a community post: youtube.com/@channel/community → write → "Post" (irreversible=true).
 - Facebook / X / others: find the composer, type, attach media with upload_file_to_input, final button is irreversible.
 - Google search: open_url "https://www.google.com/search?q=..." then read_page_text.
 
 RULES:
+- NEVER finish early. The goal may have several parts (make pictures → download → post). Finish with done=true ONLY when EVERY part is verified done, and say what is still missing otherwise.
+- After you post / share / send / publish / submit, do NOT finish yet: take get_page_snapshot (or read_page_text) and confirm the new post/message is actually visible on the page or a success confirmation is shown. If it is not there, it did NOT go out — fix it and try again. Include that confirmation in your finish summary.
+- Images flow: ai_chat with want_images:true returns asset_ids (pictures already saved to the Media Library AND downloaded to the user's computer). To attach them anywhere, pass those same asset_ids to upload_file_to_input / instagram_post / linkedin_post. Never re-generate pictures that already exist.
 - If the user is not logged in, or you see a CAPTCHA / 2FA / suspicious-activity screen, finish with done=true and explain they must handle it in that tab.
 - Set irreversible=true ONLY on the final click that posts / shares / sends / publishes / submits.
 - Do not repeat an action that just failed the same way — choose another ref, use {"text":...}, scroll, or take a fresh snapshot.
 - Results from earlier task steps (like asset_ids) are given in the GOAL — reuse them; don't regenerate pictures that already exist.
-- When the goal of THIS step is reached, finish immediately.`;
+- When the goal of THIS step is reached and verified, finish immediately.`;
 
 type PageSnap = {
   url?: string;
