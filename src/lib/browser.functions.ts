@@ -396,10 +396,19 @@ export async function runVisionLoop(args: {
         outcome.error ? ` (${outcome.error.slice(0, 200)})` : ""
       }${keyFacts(outcome.result)}`,
     );
-    lastObservation =
+    let baseObservation =
       outcome.status === "done"
         ? `${decision.action} succeeded.\n${resultText}`
         : `${decision.action} FAILED: ${outcome.error ?? "failed"}\nTry a different ref/selector or approach.\n${resultText}`;
+    if (irreversibleAction && outcome.status === "done") {
+      mustVerify = true;
+      verifyNudges = 0;
+      baseObservation +=
+        "\nYou just POSTED/SHARED/SENT something for real. Before finishing, VERIFY on the page (get_page_snapshot or read_page_text) that the new post/message is actually visible or a success confirmation is shown. If it is not there, it did NOT go out — fix it and try again.";
+    } else if (decision.action === "get_page_snapshot" || decision.action === "read_page_text") {
+      mustVerify = false;
+    }
+    lastObservation = baseObservation;
 
     // Screenshots land on the step so the timeline can show them.
     const shot = (outcome.result as { screenshot_data_url?: string } | null)?.screenshot_data_url;
