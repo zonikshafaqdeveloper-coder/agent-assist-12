@@ -514,6 +514,10 @@ async function execute(action, params, command) {
   if (action === "instagram_post") return instagramPost(params);
   if (action === "instagram_share") return instagramShare();
 
+  // --- LinkedIn: whole Create-post flow, stops right before Post ----------
+  if (action === "linkedin_post") return linkedinPost(params);
+  if (action === "linkedin_share") return linkedinShare();
+
   if (action === "paste_image_to_clipboard") {
     const tab = await requireAllowedTab();
     const signed = await api("/api/public/extension/media", { mode: "download", asset_id: params.asset_id });
@@ -532,9 +536,29 @@ async function execute(action, params, command) {
   if (action === "capture_images") {
     const tab = await requireAllowedTab();
     const list = params.src ? { images: [params.src] } : await inPage(tab, "page-images", {});
-    const ids = await uploadImages(tab, (list?.images ?? []).slice(-(params.max ?? 4)), command);
+    const srcs = [...new Set((list?.images ?? []).slice(-(params.max ?? 6)))];
+    const ids = await uploadImages(tab, srcs, command);
     if (!ids.length) throw new Error("capture_images: no big images found on this page");
-    return { asset_ids: ids, __domain: hostOf(tab.url) };
+    // Also save the real image files to the user's Downloads folder.
+    let downloaded = 0;
+    if (params.download_to_disk !== false) {
+      for (let i = 0; i < srcs.length; i++) {
+        try {
+          const ext = (srcs[i].split("?")[0].match(/\.(png|jpe?g|webp|gif)$/i)?.[1] ?? "png")
+            .toLowerCase()
+            .replace("jpeg", "jpg");
+          await chrome.downloads.download({
+            url: srcs[i],
+            filename: `AutoPilot/captured-${Date.now()}-${i + 1}.${ext}`,
+            conflictAction: "uniquify",
+          });
+          downloaded++;
+        } catch {
+          /* some hosts block direct downloads; the Media Library copy still worked */
+        }
+      }
+    }
+    return { asset_ids: ids, downloaded_files: downloaded, __domain: hostOf(tab.url) };
   }
 
   // --- ChatGPT / Gemini / Claude: type a prompt, send, wait, collect -------
@@ -907,7 +931,7 @@ async function aiChat(params, command) {
   if (wantImages || (status?.images?.length ?? 0) > 0) {
     let srcs = status?.images ?? [];
     if (!srcs.length) srcs = (await inPage(tab, "page-images", {}).catch(() => ({ images: [] })))?.images ?? [];
-    assetIds = await uploadImages(tab, srcs.slice(-(params.max_images ?? 4)), command);
+    assetIds = await uploadImages(tab, [...new Set(srcs)].slice(-(params.max_images ?? 6)), command);
   }
 
   return {
