@@ -479,11 +479,14 @@ PLAYBOOKS (adapt if the UI differs — always trust the element list):
 - Google search: open_url "https://www.google.com/search?q=..." then read_page_text.
 
 RULES:
+- NEVER finish early. The goal may have several parts (make pictures → download → post). Finish with done=true ONLY when EVERY part is verified done, and say what is still missing otherwise.
+- After you post / share / send / publish / submit, do NOT finish yet: take get_page_snapshot (or read_page_text) and confirm the new post/message is actually visible on the page or a success confirmation is shown. If it is not there, it did NOT go out — fix it and try again. Include that confirmation in your finish summary.
+- Images flow: ai_chat with want_images:true returns asset_ids (pictures already saved to the Media Library AND downloaded to the user's computer). To attach them anywhere, pass those same asset_ids to upload_file_to_input / instagram_post / linkedin_post. Never re-generate pictures that already exist.
 - If the user is not logged in, or you see a CAPTCHA / 2FA / suspicious-activity screen, finish with done=true and explain they must handle it in that tab.
 - Set irreversible=true ONLY on the final click that posts / shares / sends / publishes / submits.
 - Do not repeat an action that just failed the same way — choose another ref, use {"text":...}, scroll, or take a fresh snapshot.
 - Results from earlier task steps (like asset_ids) are given in the GOAL — reuse them; don't regenerate pictures that already exist.
-- When the goal of THIS step is reached, finish immediately.`;
+- When the goal of THIS step is reached and verified, finish immediately.`;
 
 type PageSnap = {
   url?: string;
