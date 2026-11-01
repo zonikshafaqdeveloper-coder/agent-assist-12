@@ -463,6 +463,8 @@ ACTIONS (params is a JSON object encoded as a string):
 - ai_chat {"site":"chatgpt"|"gemini"|"claude","prompt","want_images":true|false} — BEST way to use ChatGPT/Gemini/Claude: opens it in a new tab, types and SENDS the prompt, waits for the full answer and saves any generated pictures to the Media Library. Returns reply_text and asset_ids.
 - instagram_post {"asset_ids":[...],"caption"} — BEST way to post on Instagram: opens instagram.com (reuses an open tab), clicks Create → Post, uploads the pictures, presses Next twice and types the caption. Stops right before Share.
 - instagram_share {} — clicks the final "Share" on Instagram and waits until Instagram confirms. ALWAYS irreversible=true.
+- linkedin_post {"asset_ids":[...],"text"} — BEST way to post on LinkedIn: opens linkedin.com/feed (reuses an open tab), clicks "Start a post", attaches the pictures through the media picker, types the text. Stops right before Post.
+- linkedin_share {} — clicks the final "Post" on LinkedIn and waits until the post is live. ALWAYS irreversible=true.
 - capture_images {} — save the big pictures on the current page to the Media Library, returns asset_ids.
 - upload_file_to_input {"asset_ids":[...],"ref"?} — attach Media Library pictures to the page's file input (finds the hidden input itself). Use after opening the site's upload / create dialog.
 - download_file {"url"|"ref"}  list_tabs {}  switch_tab {"tab_id"}  go_back {}
@@ -471,7 +473,7 @@ ACTIONS (params is a JSON object encoded as a string):
 PLAYBOOKS (adapt if the UI differs — always trust the element list):
 - Make a picture / poster with ChatGPT or Gemini: ai_chat with want_images:true and a detailed prompt. Then use the returned asset_ids. Never try to type into ChatGPT/Gemini/Claude by hand — use ai_chat.
 - Instagram post: instagram_post {"asset_ids":[...],"caption":"..."} → instagram_share {} (irreversible=true) → finish. Only if instagram_post fails twice, do it by hand: click "Create" → "Post" → upload_file_to_input → click "Next" → click "Next" → type into "Write a caption..." → click "Share" (irreversible=true).
-- LinkedIn post (linkedin.com/feed): click "Start a post" → for pictures click "Add media"/"Photo" then upload_file_to_input → "Next" → type the text into the editor → click "Post" (irreversible=true).
+- LinkedIn post: linkedin_post {"asset_ids":[...],"text":"..."} (omit asset_ids for a text-only post) → linkedin_share {} (irreversible=true) → finish. Only if linkedin_post fails twice, do it by hand: click "Start a post" → click "Add media" → upload_file_to_input → click "Done" → type into the editor → click "Post" (irreversible=true).
 - YouTube (studio.youtube.com): "Create" → "Upload videos" → upload_file_to_input → fill title/description → Next ×3 → choose visibility → "Publish"/"Save" (irreversible=true). For a community post: youtube.com/@channel/community → write → "Post" (irreversible=true).
 - Facebook / X / others: find the composer, type, attach media with upload_file_to_input, final button is irreversible.
 - Google search: open_url "https://www.google.com/search?q=..." then read_page_text.
