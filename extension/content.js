@@ -774,6 +774,60 @@
     };
   }
 
+  /* LinkedIn helpers (same pattern as the Instagram ones). */
+  function liFind(params) {
+    const dialog = topDialog();
+    let el = null;
+    switch (params.what) {
+      case "start": {
+        el = exactClickable(["start a post"]);
+        if (!el) el = document.querySelector('[aria-label*="start a post" i], button.share-box-feed-entry__trigger');
+        if (el && !visible(el)) el = null;
+        break;
+      }
+      case "media":
+        el = dialog
+          ? exactClickable(["add media", "add photo", "add a photo", "photo"], dialog)
+          : exactClickable(["add media", "add photo"]);
+        break;
+      case "done":
+        el = dialog ? exactClickable(["done"], dialog) : exactClickable(["done"]);
+        break;
+      case "post": {
+        const root = dialog ?? document;
+        el = root.querySelector('button[type="submit"]');
+        if (el && (!visible(el) || !/post/i.test(lower(el.innerText ?? "")))) el = null;
+        if (!el) el = dialog ? exactClickable(["post"], dialog) : null;
+        break;
+      }
+      case "editor": {
+        const root = dialog ?? document;
+        el =
+          root.querySelector('.ql-editor[contenteditable="true"]') ??
+          root.querySelector('div[contenteditable="true"][role="textbox"]') ??
+          root.querySelector('div[contenteditable="true"]');
+        if (el && !visible(el)) el = null;
+        break;
+      }
+    }
+    if (!el) return { found: false };
+    if (el.getAttribute("aria-disabled") === "true" || el.disabled) return { found: false, disabled: true };
+    return mark(el, 9600);
+  }
+
+  function liState() {
+    const text = lower(document.body?.innerText ?? "").slice(0, 20000);
+    const dialog = topDialog();
+    const dtext = lower(dialog?.innerText ?? "");
+    return {
+      logged_in: !document.querySelector('input[name="session_key"], input[type="password"]'),
+      dialog_open: Boolean(dialog),
+      dialog_text: dtext.slice(0, 300),
+      uploading: /uploading|processing|sharing/.test(dtext),
+      success: /post successful|your post is now live|post was shared|post shared|said something about/.test(text),
+    };
+  }
+
   /* A visible cursor so you can watch where the agent clicks. */
   function showCursor(params) {
     let dot = document.getElementById("autopilot-cursor");
@@ -805,6 +859,9 @@
     "ig-find": igFind,
     "ig-file-input": igFileInput,
     "ig-state": igState,
+    "li-find": liFind,
+    "li-file-input": igFileInput,
+    "li-state": liState,
     cursor: showCursor,
     snapshot: () => snapshot(),
     "mark-refs": () => markRefs(),
