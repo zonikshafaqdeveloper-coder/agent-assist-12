@@ -53,6 +53,19 @@ function AgentChat() {
     },
   });
 
+  async function deleteTask(id: string) {
+    if (!confirm("Delete this chat from history?")) return;
+    const { error } = await supabase.from("tasks").delete().eq("id", id);
+    if (error) {
+      toast.error("Could not delete that chat.");
+      return;
+    }
+    if (activeTaskId === id) setActiveTaskId(null);
+    queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    queryClient.invalidateQueries({ queryKey: ["task-convo", id] });
+    toast.success("Chat deleted.");
+  }
+
   async function submit(text: string) {
     if (!text.trim() || busy) return;
     setBusy(true);
