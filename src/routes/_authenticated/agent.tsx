@@ -116,16 +116,27 @@ function AgentChat() {
                   </p>
                   <div className="mt-3 space-y-2">
                     {recent.map((task) => (
-                      <button
+                      <div
                         key={task.id}
-                        onClick={() => setActiveTaskId(task.id)}
-                        className="flex w-full items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-left text-sm hover:border-primary/60"
+                        className="group flex w-full items-center rounded-lg border border-border bg-card pl-3 pr-1.5 hover:border-primary/60"
                       >
-                        <span className="truncate">{task.title}</span>
-                        <span className="ml-3 shrink-0 text-xs text-muted-foreground">
-                          {task.status}
-                        </span>
-                      </button>
+                        <button
+                          onClick={() => setActiveTaskId(task.id)}
+                          className="flex min-w-0 flex-1 items-center justify-between py-2 text-left text-sm"
+                        >
+                          <span className="truncate">{task.title}</span>
+                          <span className="ml-3 shrink-0 text-xs text-muted-foreground">
+                            {task.status}
+                          </span>
+                        </button>
+                        <button
+                          aria-label={`Delete ${task.title}`}
+                          onClick={() => deleteTask(task.id)}
+                          className="ml-1 grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
                     ))}
                   </div>
                 </div>
