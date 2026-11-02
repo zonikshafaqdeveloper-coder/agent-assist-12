@@ -48,7 +48,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-screen bg-background">
+    <div className="flex min-h-screen bg-background md:h-screen md:overflow-hidden">
       <aside
         className={cn(
           "fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-sidebar-border bg-sidebar p-4 transition-transform md:static md:translate-x-0",
@@ -65,34 +65,36 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        <nav className="space-y-1">
-          {NAV.map(({ to, label, icon: Icon }) => (
-            <Link
-              key={to}
-              to={to}
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-foreground transition-colors hover:bg-sidebar-accent"
-              activeProps={{ className: "bg-sidebar-accent font-medium text-primary" }}
-            >
-              <Icon className="size-4" />
-              {label}
-            </Link>
-          ))}
-        </nav>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <nav className="space-y-1">
+            {NAV.map(({ to, label, icon: Icon }) => (
+              <Link
+                key={to}
+                to={to}
+                onClick={() => setOpen(false)}
+                className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-foreground transition-colors hover:bg-sidebar-accent"
+                activeProps={{ className: "bg-sidebar-accent font-medium text-primary" }}
+              >
+                <Icon className="size-4" />
+                {label}
+              </Link>
+            ))}
+          </nav>
 
-        <p className="mt-6 px-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-          Coming next
-        </p>
-        <div className="mt-2 space-y-1 opacity-50">
-          {SOON.map(({ label, icon: Icon }) => (
-            <div
-              key={label}
-              className="flex cursor-not-allowed items-center gap-3 rounded-lg px-3 py-2 text-sm text-muted-foreground"
-            >
-              <Icon className="size-4" />
-              {label}
-            </div>
-          ))}
+          <p className="mt-6 px-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+            Coming next
+          </p>
+          <div className="mt-2 space-y-1 opacity-50">
+            {SOON.map(({ label, icon: Icon }) => (
+              <div
+                key={label}
+                className="flex cursor-not-allowed items-center gap-3 rounded-lg px-3 py-2 text-sm text-muted-foreground"
+              >
+                <Icon className="size-4" />
+                {label}
+              </div>
+            ))}
+          </div>
         </div>
 
         <a
