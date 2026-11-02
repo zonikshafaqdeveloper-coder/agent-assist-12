@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { ArrowUp, Bot, Loader2, User } from "lucide-react";
+import { ArrowUp, Bot, Loader2, Trash2, User } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { createTaskWithPlan } from "@/lib/agent.functions";
 import { TaskTimeline } from "@/components/TaskTimeline";
