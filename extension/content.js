@@ -824,7 +824,7 @@
       dialog_open: Boolean(dialog),
       dialog_text: dtext.slice(0, 300),
       uploading: /uploading|processing|sharing/.test(dtext),
-      success: /post successful|your post is now live|post was shared|post shared|said something about/.test(text),
+      success: /post successful|your post is now live|post was shared|post shared/.test(text),
     };
   }
 
