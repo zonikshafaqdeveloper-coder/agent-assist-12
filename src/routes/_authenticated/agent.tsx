@@ -263,7 +263,7 @@ function ActiveConversation({ taskId }: { taskId: string }) {
           <p className="font-medium">{data.title}</p>
           <p className="mt-1 text-muted-foreground">{data.summary}</p>
           <p className="mt-2 text-xs text-muted-foreground">
-            The plan is in the timeline. Edit any step, then press Run.
+            The plan is in the timeline. Autopilot runs it; risky steps wait for your approval.
           </p>
         </div>
       </div>
