@@ -202,15 +202,27 @@ function AgentChat() {
               {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
             </Button>
           </div>
-          <p className="mx-auto mt-2 max-w-2xl text-[11px] text-muted-foreground">
-            Nothing is published or emailed without your approval.
-          </p>
+          <div className="mx-auto mt-2 flex max-w-2xl items-center justify-between gap-3">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+              <Switch checked={autopilot} onCheckedChange={toggleAutopilot} />
+              <Rocket className="size-3.5 text-primary" />
+              <span className="font-medium text-foreground">Autopilot</span>
+              <span className="hidden sm:inline">
+                {autopilot
+                  ? "— runs the plan by itself; risky actions still ask you"
+                  : "— you press Run yourself"}
+              </span>
+            </label>
+            <p className="hidden text-[11px] text-muted-foreground sm:block">
+              Nothing is published or emailed without your approval.
+            </p>
+          </div>
         </div>
       </section>
 
       {activeTaskId && (
         <aside className="min-h-0 w-full border-t border-border lg:w-[440px] lg:border-l lg:border-t-0">
-          <TaskTimeline taskId={activeTaskId} />
+          <TaskTimeline taskId={activeTaskId} autoStart={autopilot} />
         </aside>
       )}
     </div>
