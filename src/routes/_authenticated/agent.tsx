@@ -102,7 +102,11 @@ function AgentChat() {
       setActiveTaskId(res.taskId);
       setPrompt("");
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
-      toast.success("Plan ready — review the steps, then hit Run.");
+      toast.success(
+        autopilot
+          ? "Autopilot on — the agent is running the plan now."
+          : "Plan ready — review the steps, then hit Run.",
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not plan that task.");
     } finally {

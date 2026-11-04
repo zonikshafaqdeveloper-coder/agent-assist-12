@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -60,7 +60,7 @@ function StatusIcon({ status }: { status: string }) {
   return <CircleDashed className="size-4 text-muted-foreground" />;
 }
 
-export function TaskTimeline({ taskId }: { taskId: string }) {
+export function TaskTimeline({ taskId, autoStart }: { taskId: string; autoStart?: boolean }) {
   const queryClient = useQueryClient();
   const runStep = useServerFn(executeStep);
   const resolve = useServerFn(resolveApproval);
@@ -69,6 +69,7 @@ export function TaskTimeline({ taskId }: { taskId: string }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState({ title: "", detail: "" });
   const [previewDraft, setPreviewDraft] = useState<Record<string, string>>({});
+  const autoStarted = useRef(false);
 
   const { data } = useQuery({
     queryKey: ["task", taskId],
@@ -104,6 +105,17 @@ export function TaskTimeline({ taskId }: { taskId: string }) {
   const task = data?.task;
   const steps = data?.steps ?? [];
 
+  // Autopilot: a fresh plan starts running by itself, no Run press needed.
+  useEffect(() => {
+    if (!autoStart || autoStarted.current || !data) return;
+    if (data.task.status === "planned" && data.steps.length > 0) {
+      autoStarted.current = true;
+      toast.info("Autopilot — running the plan. Risky steps still wait for your approval.");
+      void runAll();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStart, data]);
+
   async function setTaskStatus(status: string) {
     await supabase.from("tasks").update({ status }).eq("id", taskId);
     queryClient.invalidateQueries({ queryKey: ["task", taskId] });
@@ -128,6 +140,10 @@ export function TaskTimeline({ taskId }: { taskId: string }) {
     await setTaskStatus("running");
     for (const step of steps) {
       if (step.status === "done" || step.status === "blocked") continue;
+      if (step.status === "awaiting_approval") {
+        toast.info("Waiting for your approval before continuing.");
+        return;
+      }
       const { data: fresh } = await supabase.from("tasks").select("status").eq("id", taskId).single();
       if (fresh?.status === "paused" || fresh?.status === "stopped") {
         toast.info("Agent stopped.");
