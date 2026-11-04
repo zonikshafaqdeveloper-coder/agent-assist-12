@@ -53,6 +53,7 @@ export type Database = {
         Row: {
           allow_clipboard: boolean
           auto_approve: boolean
+          autopilot_mode: boolean
           daily_email_limit: number
           daily_post_limit: number
           domain_whitelist: string[]
@@ -67,6 +68,7 @@ export type Database = {
         Insert: {
           allow_clipboard?: boolean
           auto_approve?: boolean
+          autopilot_mode?: boolean
           daily_email_limit?: number
           daily_post_limit?: number
           domain_whitelist?: string[]
@@ -81,6 +83,7 @@ export type Database = {
         Update: {
           allow_clipboard?: boolean
           auto_approve?: boolean
+          autopilot_mode?: boolean
           daily_email_limit?: number
           daily_post_limit?: number
           domain_whitelist?: string[]

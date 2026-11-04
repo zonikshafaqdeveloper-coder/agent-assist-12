@@ -1,13 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { ArrowUp, Bot, Loader2, Trash2, User } from "lucide-react";
+import { ArrowUp, Bot, Loader2, Rocket, Trash2, User } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { createTaskWithPlan } from "@/lib/agent.functions";
 import { TaskTimeline } from "@/components/TaskTimeline";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
 export const Route = createFileRoute("/_authenticated/agent")({
@@ -40,6 +41,7 @@ function AgentChat() {
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const [autopilot, setAutopilot] = useState(true);
 
   const { data: recent } = useQuery({
     queryKey: ["tasks", "recent"],
@@ -53,6 +55,33 @@ function AgentChat() {
     },
   });
 
+  const { data: settingsLite } = useQuery({
+    queryKey: ["settings", "lite"],
+    queryFn: async () => {
+      const { data: user } = await supabase.auth.getUser();
+      const { data } = await supabase
+        .from("agent_settings")
+        .select("autopilot_mode,kill_switch")
+        .eq("user_id", user.user!.id)
+        .maybeSingle();
+      return data;
+    },
+  });
+
+  useEffect(() => {
+    if (settingsLite) setAutopilot(settingsLite.autopilot_mode ?? true);
+  }, [settingsLite]);
+
+  async function toggleAutopilot(on: boolean) {
+    setAutopilot(on);
+    const { data: user } = await supabase.auth.getUser();
+    const { error } = await supabase
+      .from("agent_settings")
+      .upsert({ user_id: user.user!.id, autopilot_mode: on, updated_at: new Date().toISOString() });
+    if (error) toast.error("Could not save the autopilot setting.");
+    queryClient.invalidateQueries({ queryKey: ["settings"] });
+  }
+
   async function deleteTask(id: string) {
     if (!confirm("Delete this chat from history?")) return;
     const { error } = await supabase.from("tasks").delete().eq("id", id);
@@ -60,12 +89,11 @@ function AgentChat() {
       toast.error("Could not delete that chat.");
       return;
     }
-    if (activeTaskId === id) setActiveTaskId(null);
-    queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    queryClient.invalidateQueries({ queryKey: ["task-convo", id] });
-    toast.success("Chat deleted.");
-  }
-
+      if (activeTaskId === id) setActiveTaskId(null);
+      queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      queryClient.invalidateQueries({ queryKey: ["task-convo", id] });
+      toast.success("Chat deleted.");
+    }
   async function submit(text: string) {
     if (!text.trim() || busy) return;
     setBusy(true);
@@ -74,7 +102,11 @@ function AgentChat() {
       setActiveTaskId(res.taskId);
       setPrompt("");
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
-      toast.success("Plan ready — review the steps, then hit Run.");
+      toast.success(
+        autopilot
+          ? "Autopilot on — the agent is running the plan now."
+          : "Plan ready — review the steps, then hit Run.",
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not plan that task.");
     } finally {
@@ -174,15 +206,27 @@ function AgentChat() {
               {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
             </Button>
           </div>
-          <p className="mx-auto mt-2 max-w-2xl text-[11px] text-muted-foreground">
-            Nothing is published or emailed without your approval.
-          </p>
+          <div className="mx-auto mt-2 flex max-w-2xl items-center justify-between gap-3">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+              <Switch checked={autopilot} onCheckedChange={toggleAutopilot} />
+              <Rocket className="size-3.5 text-primary" />
+              <span className="font-medium text-foreground">Autopilot</span>
+              <span className="hidden sm:inline">
+                {autopilot
+                  ? "— runs the plan by itself; risky actions still ask you"
+                  : "— you press Run yourself"}
+              </span>
+            </label>
+            <p className="hidden text-[11px] text-muted-foreground sm:block">
+              Nothing is published or emailed without your approval.
+            </p>
+          </div>
         </div>
       </section>
 
       {activeTaskId && (
         <aside className="min-h-0 w-full border-t border-border lg:w-[440px] lg:border-l lg:border-t-0">
-          <TaskTimeline taskId={activeTaskId} />
+          <TaskTimeline taskId={activeTaskId} autoStart={autopilot} />
         </aside>
       )}
     </div>
@@ -219,7 +263,7 @@ function ActiveConversation({ taskId }: { taskId: string }) {
           <p className="font-medium">{data.title}</p>
           <p className="mt-1 text-muted-foreground">{data.summary}</p>
           <p className="mt-2 text-xs text-muted-foreground">
-            The plan is in the timeline. Edit any step, then press Run.
+            The plan is in the timeline. Autopilot runs it; risky steps wait for your approval.
           </p>
         </div>
       </div>

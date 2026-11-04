@@ -50,6 +50,13 @@
       "when": 1791389867144,
       "tag": "0006_gemini_key_pool",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1793809741725,
+      "tag": "0007_add_autopilot_mode",
+      "breakpoints": true
     }
   ]
 }
