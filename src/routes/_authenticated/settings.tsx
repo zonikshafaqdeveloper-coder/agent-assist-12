@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ShieldAlert } from "lucide-react";
+import { Rocket, ShieldAlert } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { ExtensionCard } from "@/components/ExtensionCard";
 import { Button } from "@/components/ui/button";
@@ -60,6 +60,7 @@ function SettingsPage() {
   const [agent, setAgent] = useState({
     model: "openai/gpt-6-astra",
     auto_approve: false,
+    autopilot_mode: true,
     kill_switch: false,
     allow_clipboard: false,
     max_steps: 40,
@@ -82,6 +83,7 @@ function SettingsPage() {
       setAgent({
         model: data.settings.model,
         auto_approve: data.settings.auto_approve,
+        autopilot_mode: data.settings.autopilot_mode ?? true,
         kill_switch: data.settings.kill_switch,
         allow_clipboard: data.settings.allow_clipboard ?? false,
         max_steps: data.settings.max_steps ?? 40,
@@ -109,6 +111,7 @@ function SettingsPage() {
         user_id: data.uid,
         model: agent.model,
         auto_approve: agent.auto_approve,
+        autopilot_mode: agent.autopilot_mode,
         kill_switch: agent.kill_switch,
         allow_clipboard: agent.allow_clipboard,
         max_steps: Math.min(Math.max(Number(agent.max_steps) || 40, 1), 200),
@@ -160,6 +163,22 @@ function SettingsPage() {
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+
+            <div className="flex items-start justify-between gap-4 rounded-xl border border-primary/40 bg-primary/5 p-4">
+              <div>
+                <p className="flex items-center gap-2 text-sm font-medium">
+                  <Rocket className="size-4 text-primary" /> Autopilot
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  On: one command is enough — the agent plans and runs everything by itself. Risky
+                  actions still wait for your approval.
+                </p>
+              </div>
+              <Switch
+                checked={agent.autopilot_mode}
+                onCheckedChange={(v) => setAgent({ ...agent, autopilot_mode: v })}
+              />
             </div>
 
             <div className="flex items-start justify-between gap-4 rounded-xl border border-border p-4">
