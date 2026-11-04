@@ -1,13 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { ArrowUp, Bot, Loader2, Trash2, User } from "lucide-react";
+import { ArrowUp, Bot, Loader2, Rocket, Trash2, User } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { createTaskWithPlan } from "@/lib/agent.functions";
 import { TaskTimeline } from "@/components/TaskTimeline";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
 export const Route = createFileRoute("/_authenticated/agent")({
@@ -40,6 +41,7 @@ function AgentChat() {
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const [autopilot, setAutopilot] = useState(true);
 
   const { data: recent } = useQuery({
     queryKey: ["tasks", "recent"],
@@ -53,6 +55,33 @@ function AgentChat() {
     },
   });
 
+  const { data: settingsLite } = useQuery({
+    queryKey: ["settings", "lite"],
+    queryFn: async () => {
+      const { data: user } = await supabase.auth.getUser();
+      const { data } = await supabase
+        .from("agent_settings")
+        .select("autopilot_mode,kill_switch")
+        .eq("user_id", user.user!.id)
+        .maybeSingle();
+      return data;
+    },
+  });
+
+  useEffect(() => {
+    if (settingsLite) setAutopilot(settingsLite.autopilot_mode ?? true);
+  }, [settingsLite]);
+
+  async function toggleAutopilot(on: boolean) {
+    setAutopilot(on);
+    const { data: user } = await supabase.auth.getUser();
+    const { error } = await supabase
+      .from("agent_settings")
+      .upsert({ user_id: user.user!.id, autopilot_mode: on, updated_at: new Date().toISOString() });
+    if (error) toast.error("Could not save the autopilot setting.");
+    queryClient.invalidateQueries({ queryKey: ["settings"] });
+  }
+
   async function deleteTask(id: string) {
     if (!confirm("Delete this chat from history?")) return;
     const { error } = await supabase.from("tasks").delete().eq("id", id);
@@ -60,12 +89,11 @@ function AgentChat() {
       toast.error("Could not delete that chat.");
       return;
     }
-    if (activeTaskId === id) setActiveTaskId(null);
-    queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    queryClient.invalidateQueries({ queryKey: ["task-convo", id] });
-    toast.success("Chat deleted.");
-  }
-
+      if (activeTaskId === id) setActiveTaskId(null);
+      queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      queryClient.invalidateQueries({ queryKey: ["task-convo", id] });
+      toast.success("Chat deleted.");
+    }
   async function submit(text: string) {
     if (!text.trim() || busy) return;
     setBusy(true);

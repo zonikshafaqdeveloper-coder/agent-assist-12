@@ -61,6 +61,7 @@ async function loadContext(
   killSwitch: boolean;
   brand: string;
   maxSteps: number;
+  autopilotMode: boolean;
 }> {
   const [{ data: settings }, { data: brand }] = await Promise.all([
     supabase.from("agent_settings").select("*").eq("user_id", userId).maybeSingle(),
@@ -79,6 +80,7 @@ async function loadContext(
     killSwitch: Boolean(settings?.kill_switch),
     brand: brandText,
     maxSteps: Number(settings?.max_steps ?? 40),
+    autopilotMode: settings?.autopilot_mode ?? true,
   };
 }
 
