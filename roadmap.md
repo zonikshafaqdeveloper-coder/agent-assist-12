@@ -22,9 +22,14 @@
 - Note: media capture/upload endpoints are live and used by the extension; the Media Library
   page itself lands in phase 3
 
-## Phase 3
+## Phase 3 — done
 - Image generation (API primary, browser fallback), Supabase Storage media library,
-  caption/hashtag writer, Instagram Graph API publishing, scheduler + calendar
+  caption/hashtag writer, Instagram posting via browser composite flow, scheduler + calendar
+- Website Builder (/websites): PRD → generated site with preview/download
+
+## Autopilot — done
+- One command runs the whole task by itself (agent_settings.autopilot_mode, default ON);
+  toggle in chat composer + Settings; approval gates and kill switch still pause/stop.
 
 ## Phase 4
 - Gmail OAuth, drafts + approval + send, attachments, threads, sent log, contacts
