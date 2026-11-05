@@ -12,3 +12,4 @@
 - Extension clicks/typing/key presses go through chrome.debugger (trusted CDP input), with content.js only locating elements — synthetic DOM events are ignored by React chat/social sites.
 - Browser-step approvals store the pending action in task_steps.logs (PENDING_PREFIX) and resolveApproval executes it then resumes the vision loop — approving must actually perform the final click.
 - Site flows that must be reliable (ai_chat, instagram_post/instagram_share) are composite extension actions run inside background.js, not step-by-step AI clicks — fewer AI round-trips means faster and fewer misclicks; the final publish action is always approval-gated.
+- Autopilot (agent_settings.autopilot_mode, default ON) auto-runs a fresh plan client-side in TaskTimeline after planning — the browser tab must stay open for steps to keep executing; approval gates and the kill switch still pause/stop everything, and Auto-approve is a separate setting.
