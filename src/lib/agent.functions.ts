@@ -179,10 +179,16 @@ export const executeStep = createServerFn({ method: "POST" })
       return { status: step.status as string, result: step.result as string | null };
     }
 
-    await supabase
+    const { data: claimedStep, error: claimError } = await supabase
       .from("task_steps")
       .update({ status: "running", updated_at: new Date().toISOString() })
       .eq("id", step.id);
+      
+    if (claimError) throw new Error(claimError.message);
+    if (!claimedStep) {
+      const { data: current } = await supabase.from("task_steps").select("status,result").eq("id", step.id).maybeSingle();
+      return { status: current?.status as string, result: current?.result as string | null };
+    }
     await supabase.from("tasks").update({ status: "running" }).eq("id", step.task_id);
 
     const blockedReason = BLOCKED[step.tool as string];

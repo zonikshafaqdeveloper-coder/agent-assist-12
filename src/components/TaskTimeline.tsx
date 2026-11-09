@@ -66,6 +66,7 @@ export function TaskTimeline({ taskId, autoStart }: { taskId: string; autoStart?
   const resolve = useServerFn(resolveApproval);
   const editStep = useServerFn(updateStepPlan);
   const [running, setRunning] = useState(false);
+  const runLock = useRef(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState({ title: "", detail: "" });
   const [previewDraft, setPreviewDraft] = useState<Record<string, string>>({});
@@ -117,13 +118,23 @@ export function TaskTimeline({ taskId, autoStart }: { taskId: string; autoStart?
   }, [autoStart, data]);
 
   async function setTaskStatus(status: string) {
-    await supabase.from("tasks").update({ status }).eq("id", taskId);
+    const { error } = await supabase.from("tasks").update({ status }).eq("id", taskId);
+    if (error) throw new Error(error.message);
     queryClient.invalidateQueries({ queryKey: ["task", taskId] });
     queryClient.invalidateQueries({ queryKey: ["tasks"] });
   }
 
-  async function runOne(stepId: string) {
-    setRunning(true);
+  async function getFreshState() {
+    const [taskRes, stepsRes] = await Promise.all([
+      supabase.from("tasks").select("id,status").eq("id", taskId).single(),
+      supabase.from("task_steps").select("id,step_index,status").eq("task_id", taskId).order("step_index"),
+    ]);
+    if (taskRes.error) throw new Error(taskRes.error.message);
+    if (stepsRes.error) throw new Error(stepsRes.error.message);
+    return { task: taskRes.data, steps: stepsRes.data ?? [] };
+  }
+
+  async function runStepRequest(stepId: string) {
     try {
       const res = await runStep({ data: { stepId } });
       return res.status;
@@ -131,36 +142,94 @@ export function TaskTimeline({ taskId, autoStart }: { taskId: string; autoStart?
       toast.error(error instanceof Error ? error.message : "That step failed.");
       return "failed";
     } finally {
-      setRunning(false);
       queryClient.invalidateQueries({ queryKey: ["task", taskId] });
     }
   }
 
   async function runAll() {
-    await setTaskStatus("running");
-    for (const step of steps) {
-      if (step.status === "done" || step.status === "blocked") continue;
-      if (step.status === "awaiting_approval") {
-        toast.info("Waiting for your approval before continuing.");
+    if (runLock.current) return;
+    runLock.current = true;
+    setRunning(true);
+    try {
+      let fresh = await getFreshState();
+      if (fresh.task.status === "stopped") {
+        toast.info("This task was stopped. Start a new task to continue.");
         return;
       }
-      const { data: fresh } = await supabase.from("tasks").select("status").eq("id", taskId).single();
-      if (fresh?.status === "paused" || fresh?.status === "stopped") {
-        toast.info("Agent stopped.");
-        return;
+      if (fresh.task.status === "paused") await setTaskStatus("running");
+
+      for (let attempt = 0; attempt <= fresh.steps.length; attempt++) {
+        fresh = await getFreshState();
+        if (fresh.task.status === "paused" || fresh.task.status === "stopped") {
+          toast.info(fresh.task.status === "paused" ? "Task paused." : "Task stopped.");
+          return;
+        }
+        if (fresh.steps.some((step) => step.status === "awaiting_approval")) {
+          toast.info("Waiting for your approval before continuing.");
+          return;
+        }
+        if (fresh.steps.some((step) => step.status === "failed")) {
+          if (fresh.task.status !== "failed") await setTaskStatus("failed");
+          return;
+        }
+        if (fresh.steps.some((step) => step.status === "running")) {
+          toast.info("A step is already running. Refresh the timeline before starting another run.");
+          return;
+        }
+
+        const next = fresh.steps.find((step) => step.status === "pending");
+        if (!next) {
+          if (fresh.steps.length > 0 && fresh.steps.every((step) => step.status === "done")) {
+            await setTaskStatus("completed");
+            toast.success("Task finished.");
+          } else {
+            await setTaskStatus("failed");
+            toast.error("A blocked or unfinished step is stopping this task from completing.");
+          }
+          return;
+        }
+
+        if (fresh.task.status !== "running") await setTaskStatus("running");
+        const status = await runStepRequest(next.id);
+        if (status === "awaiting_approval") {
+          toast.info("Waiting for your approval before continuing.");
+          return;
+        }
+        if (status !== "done") {
+          await setTaskStatus("failed");
+          return;
+        }
       }
-      const status = await runOne(step.id);
-      if (status === "awaiting_approval") {
-        toast.info("Waiting for your approval before continuing.");
-        return;
-      }
-      if (status === "failed") return;
+      throw new Error("The task did not reach a finished state. Review its steps and run it again.");
+    } catch (error) {
+      await setTaskStatus("failed").catch(() => {});
+      toast.error(error instanceof Error ? error.message : "Could not continue this task.");
+      queryClient.invalidateQueries({ queryKey: ["task", taskId] });
+    } finally {
+      runLock.current = false;
+      setRunning(false);
     }
-    await setTaskStatus("completed");
-    toast.success("Task finished.");
+  }
+
+  async function runOne(stepId: string) {
+    if (runLock.current) return;
+    runLock.current = true;
+    setRunning(true);
+    try {
+      const status = await runStepRequest(stepId);
+      if (status === "failed") await setTaskStatus("failed");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "That step failed.");
+    } finally {
+      runLock.current = false;
+      setRunning(false);
+      queryClient.invalidateQueries({ queryKey: ["task", taskId] });
+    }
   }
 
   async function approve(step: Step, approveIt: boolean) {
+    if (runLock.current) return;
+    runLock.current = true;
     const edited = previewDraft[step.id] ?? step.preview;
     if (approveIt) toast.info("Approved — the agent is continuing in your browser…");
     setRunning(true);
@@ -175,12 +244,15 @@ export function TaskTimeline({ taskId, autoStart }: { taskId: string; autoStart?
         toast.error(error instanceof Error ? error.message : "Could not continue.");
         return null;
       })
-      .finally(() => setRunning(false));
-    queryClient.invalidateQueries({ queryKey: ["task", taskId] });
+      .finally(() => {
+        runLock.current = false;
+        setRunning(false);
+      });
+    await queryClient.invalidateQueries({ queryKey: ["task", taskId] });
     toast[approveIt ? "success" : "info"](approveIt ? "Approved." : "Sent back for a redo.");
     // After a browser approval the agent has already clicked and finished the step,
     // so carry on with the rest of the task.
-    if (approveIt && res?.status === "done") void runAll();
+    if (approveIt && res?.status === "done") await runAll();
   }
 
   if (!task) {
