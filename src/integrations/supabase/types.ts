@@ -10,7 +10,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.17"
+    PostgrestVersion: "17.1"
   }
   public: {
     Tables: {
@@ -23,6 +23,7 @@ export type Database = {
           task_id: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -65,6 +66,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           allow_clipboard?: boolean
           auto_approve?: boolean
@@ -108,6 +110,7 @@ export type Database = {
           provider: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           api_key: string
           created_at?: string
@@ -140,6 +143,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           business_name?: string | null
           default_hashtags?: string | null
@@ -168,13 +172,14 @@ export type Database = {
           error: string | null
           finished_at: string | null
           id: string
-          params: Json
+          params: NonNullable<Json>
           result: Json | null
           status: string
           step_id: string | null
           task_id: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           action: string
           created_at?: string
@@ -182,7 +187,7 @@ export type Database = {
           error?: string | null
           finished_at?: string | null
           id?: string
-          params?: Json
+          params?: NonNullable<Json>
           result?: Json | null
           status?: string
           step_id?: string | null
@@ -196,7 +201,7 @@ export type Database = {
           error?: string | null
           finished_at?: string | null
           id?: string
-          params?: Json
+          params?: NonNullable<Json>
           result?: Json | null
           status?: string
           step_id?: string | null
@@ -237,6 +242,7 @@ export type Database = {
           token_hash: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           device_name?: string
@@ -266,6 +272,7 @@ export type Database = {
           used_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           code: string
           created_at?: string
@@ -296,6 +303,7 @@ export type Database = {
           user_id: string
           username: string | null
         }
+        ComputedFields: never
         Insert: {
           account_type?: string | null
           connected_at?: string
@@ -326,6 +334,7 @@ export type Database = {
           state: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           state: string
@@ -345,6 +354,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           access_token: string
           expires_at?: string | null
@@ -375,6 +385,7 @@ export type Database = {
           user_id: string
           width: number | null
         }
+        ComputedFields: never
         Insert: {
           alt_text?: string | null
           created_at?: string
@@ -430,6 +441,7 @@ export type Database = {
           reach: number | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           caption?: string | null
           comments?: number | null
@@ -467,6 +479,7 @@ export type Database = {
           full_name: string | null
           id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email?: string | null
@@ -504,6 +517,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           alt_text?: string | null
           approved_at?: string | null
@@ -576,6 +590,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           detail?: string | null
@@ -631,6 +646,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -666,6 +682,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           error?: string | null
