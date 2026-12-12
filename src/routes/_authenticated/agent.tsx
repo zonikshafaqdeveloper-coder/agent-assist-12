@@ -226,7 +226,7 @@ function AgentChat() {
 
       {activeTaskId && (
         <aside className="min-h-0 w-full border-t border-border lg:w-[440px] lg:border-l lg:border-t-0">
-          <TaskTimeline taskId={activeTaskId} autoStart={autopilot} />
+          <TaskTimeline key={activeTaskId} taskId={activeTaskId} autoStart={autopilot} />
         </aside>
       )}
     </div>

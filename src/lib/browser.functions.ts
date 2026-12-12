@@ -327,10 +327,13 @@ export async function runVisionLoop(args: {
       }
 
       if (decision.done || decision.action === "finish") {
-        if (mustVerify && verifyNudges < 2) {
-          // The agent wants to finish right after publishing: force one look.
+        if (mustVerify) {
+          if (verifyNudges >= 2) {
+            lines.push("Stopped: the last publish/send action could not be verified on the page. Check the site before retrying to avoid duplicates.");
+            await finalScreenshot(supabase, userId, device.id, args);
+            return { status: "failed", transcript: lines.join("\n") };
+          }
           verifyNudges++;
-          mustVerify = false;
           lines.push("Verifying that the last publish actually went out…");
           decision = {
             thought: "I must verify the publish before finishing.",
@@ -400,13 +403,13 @@ export async function runVisionLoop(args: {
       outcome.status === "done"
         ? `${decision.action} succeeded.\n${resultText}`
         : `${decision.action} FAILED: ${outcome.error ?? "failed"}\nTry a different ref/selector or approach.\n${resultText}`;
-    if (irreversibleAction && outcome.status === "done") {
+    if (irreversibleAction) {
       mustVerify = true;
       verifyNudges = 0;
       baseObservation +=
-        "\nYou just POSTED/SHARED/SENT something for real. Before finishing, VERIFY on the page (get_page_snapshot or read_page_text) that the new post/message is actually visible or a success confirmation is shown. If it is not there, it did NOT go out — fix it and try again.";
+        "\nA POST/SHARE/SEND was attempted and its outcome may be uncertain. Before finishing or attempting it again, VERIFY on the page (get_page_snapshot or read_page_text) whether the new post/message is visible or a success confirmation is shown. Never repeat an uncertain publish/send action before checking.";
     } else if (decision.action === "get_page_snapshot" || decision.action === "read_page_text") {
-      mustVerify = false;
+      if (outcome.status === "done") mustVerify = false;
     }
     lastObservation = baseObservation;
 

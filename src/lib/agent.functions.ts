@@ -182,8 +182,11 @@ export const executeStep = createServerFn({ method: "POST" })
     const { data: claimedStep, error: claimError } = await supabase
       .from("task_steps")
       .update({ status: "running", updated_at: new Date().toISOString() })
-      .eq("id", step.id);
-      
+      .eq("id", step.id)
+      .in("status", ["pending", "failed"])
+      .select("id")
+      .maybeSingle();
+
     if (claimError) throw new Error(claimError.message);
     if (!claimedStep) {
       const { data: current } = await supabase.from("task_steps").select("status,result").eq("id", step.id).maybeSingle();
@@ -225,18 +228,34 @@ export const executeStep = createServerFn({ method: "POST" })
 
     // Browser steps run the vision loop against the paired Chrome extension.
     if (BROWSER_TOOLS.has(step.tool as string)) {
-      const loop = await runVisionLoop({
-        supabase,
-        userId,
-        callGateway: (o) => callGateway({ ...o, userId }),
-        model: ctx.model,
-        brand: ctx.brand,
-        goal: `Overall task: ${task?.prompt ?? ""}\nThis step: ${step.title}. ${step.detail ?? ""}\n\nResults so far:\n${history || "none"}`,
-        taskId: step.task_id,
-        stepId: step.id,
-        maxSteps: ctx.maxSteps,
-        autoApprove: ctx.autoApprove,
-      });
+      let loop: Awaited<ReturnType<typeof runVisionLoop>>;
+      try {
+        loop = await runVisionLoop({
+          supabase,
+          userId,
+          callGateway: (o) => callGateway({ ...o, userId }),
+          model: ctx.model,
+          brand: ctx.brand,
+          goal: `Overall task: ${task?.prompt ?? ""}\nThis step: ${step.title}. ${step.detail ?? ""}\n\nResults so far:\n${history || "none"}`,
+          taskId: step.task_id,
+          stepId: step.id,
+          maxSteps: ctx.maxSteps,
+          autoApprove: ctx.autoApprove,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Browser step failed unexpectedly.";
+        await supabase
+          .from("task_steps")
+          .update({ status: "failed", logs: message, updated_at: new Date().toISOString() })
+          .eq("id", step.id);
+        await supabase.from("agent_logs").insert({
+          user_id: userId,
+          task_id: step.task_id,
+          level: "error",
+          message: `Browser step "${step.title}" failed: ${message}`,
+        });
+        throw error;
+      }
 
       if (loop.status !== "awaiting_approval") {
         await supabase
