@@ -173,7 +173,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
 
       case "run-command":
         respond({ ok: true });
-        handleCommand(msg.command);
+        enqueueCommand(msg.command);
         return;
 
       case "agent-stop": // from the banner STOP button
@@ -273,6 +273,17 @@ const READ_ONLY_ACTIONS = new Set([
 /* ---------------------------------------------------------------- */
 /* Command execution                                                 */
 /* ---------------------------------------------------------------- */
+
+// One command at a time: overlapping commands fought over the same tab and
+// the debugger ("Another debugger is already attached").
+let commandQueue = Promise.resolve();
+const seenCommands = new Set();
+function enqueueCommand(command) {
+  if (!command?.id || seenCommands.has(command.id)) return;
+  seenCommands.add(command.id);
+  if (seenCommands.size > 500) seenCommands.delete(seenCommands.values().next().value);
+  commandQueue = commandQueue.then(() => handleCommand(command)).catch(() => {});
+}
 
 async function handleCommand(command) {
   state.currentCommandId = command.id;
@@ -1079,7 +1090,19 @@ async function ensureDebugger(tabId) {
     try {
       await chrome.debugger.attach({ tabId }, "1.3");
     } catch (error) {
-      if (!String(error?.message ?? error).includes("Already attached")) throw error;
+      const msg = String(error?.message ?? error);
+      if (/another debugger is already attached/i.test(msg)) {
+        // A stale attachment from this add-on (e.g. after a worker restart): drop and retry once.
+        await chrome.debugger.detach({ tabId }).catch(() => {});
+        await new Promise((r) => setTimeout(r, 300));
+        try {
+          await chrome.debugger.attach({ tabId }, "1.3");
+        } catch (again) {
+          throw new Error(
+            "Chrome DevTools or another extension is controlling this tab. Close DevTools on that tab and try again.",
+          );
+        }
+      } else if (!/already attached/i.test(msg)) throw error;
     }
     state.attachedTabs = [...new Set([...state.attachedTabs, tabId])];
   }
