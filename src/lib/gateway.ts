@@ -71,14 +71,6 @@ export async function callGemini(options: TextCall): Promise<string> {
   throw new Error(`All Gemini keys failed. ${errors.join(" | ")}`);
 }
 
-/** Google retires models often, and new keys can't use old ones — try these in order. */
-const GEMINI_TEXT_MODELS = [
-  "gemini-flash-latest",
-  "gemini-3.5-flash",
-  "gemini-flash-lite-latest",
-  "gemini-3.8-flash",
-  "gemini-2.5-flash",
-];
 const GEMINI_IMAGE_MODELS = [
   "gemini-3.1-flash-image",
   "gemini-2.5-flash-image",
@@ -97,9 +89,45 @@ async function callGeminiWithKey(options: TextCall, apiKey: string): Promise<str
   const generationConfig: Record<string, unknown> = {};
   if (options.schema) generationConfig["responseMimeType"] = "application/json";
   let lastError = "Gemini request failed.";
-  for (const model of GEMINI_TEXT_MODELS) {
+  const catalogRes = await fetch(
+    "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
+    { headers: { "x-goog-api-key": apiKey } },
+  );
+  if (!catalogRes.ok) {
+    const detail = await catalogRes.text();
+    throw new Error(`Gemini model list failed (${catalogRes.status}): ${detail.slice(0, 180)}`);
+  }
+  const catalog = (await catalogRes.json()) as {
+    models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+  };
+  const models = (catalog.models ?? [])
+    .filter((model) => {
+      const name = model.name?.toLowerCase() ?? "";
+      return (
+        model.name &&
+        (model.supportedGenerationMethods ?? []).includes("generateContent") &&
+        /gemini/.test(name) &&
+        !/(embedding|image|tts|speech|audio|video|robotics)/.test(name)
+      );
+    })
+    .map((model) => model.name as string)
+    .sort((a, b) => {
+      const rank = (name: string) => {
+        const n = name.toLowerCase();
+        if (/flash.*latest/.test(n)) return 0;
+        if (/gemini-3/.test(n) && /flash/.test(n)) return 1;
+        if (/gemini-2\.5/.test(n) && /flash/.test(n)) return 2;
+        if (/flash/.test(n)) return 3;
+        return 4;
+      };
+      return rank(a) - rank(b) || a.localeCompare(b);
+    })
+    .slice(0, 12);
+  if (!models.length) throw new Error("This Gemini key has no text model that supports generateContent.");
+
+  for (const model of models) {
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      `https://generativelanguage.googleapis.com/v1beta/${model}:generateContent`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
@@ -118,7 +146,7 @@ async function callGeminiWithKey(options: TextCall, apiKey: string): Promise<str
         res.status === 429
           ? "Gemini free limit reached (429)."
           : `Gemini request failed (${res.status}): ${detail.slice(0, 200)}`;
-      if (nextModelWorthTrying(res.status)) continue;
+      if (res.status === 403 || nextModelWorthTrying(res.status)) continue;
       throw new Error(lastError);
     }
     const json = (await res.json()) as {
