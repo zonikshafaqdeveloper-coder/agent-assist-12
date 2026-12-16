@@ -281,34 +281,43 @@ export const executeStep = createServerFn({ method: "POST" })
 
     // Picture steps: generate images and save them to the media library.
     if (step.tool === "generate_image" || step.tool === "storage") {
-      const { generateAndStore } = await import("./images.functions");
-      const { data: settings } = await supabase
-        .from("agent_settings")
-        .select("image_provider")
-        .eq("user_id", userId)
-        .maybeSingle();
-      const made = await generateAndStore({
-        supabase,
-        userId,
-        model: ctx.model,
-        imageProvider: settings?.image_provider ?? "auto",
-        request: `${step.title}. ${step.detail ?? ""} (overall task: ${task?.prompt ?? ""})`,
-        count: 2,
-        size: "portrait",
-        taskId: step.task_id,
-      });
-      const summary = `Created ${made.assets.length} image(s) in your Media Library.\nPrompt used: ${made.prompt}`;
-      await supabase
-        .from("task_steps")
-        .update({
-          status: "done",
-          result: summary,
-          screenshot_url: made.assets[0]?.url ?? null,
-          logs: `tool: image (${made.provider})`,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", step.id);
-      return { status: "done", result: summary };
+      try {
+        const { generateAndStore } = await import("./images.functions");
+        const { data: settings } = await supabase
+          .from("agent_settings")
+          .select("image_provider")
+          .eq("user_id", userId)
+          .maybeSingle();
+        const made = await generateAndStore({
+          supabase,
+          userId,
+          model: ctx.model,
+          imageProvider: settings?.image_provider ?? "auto",
+          request: `${step.title}. ${step.detail ?? ""} (overall task: ${task?.prompt ?? ""})`,
+          count: 2,
+          size: "portrait",
+          taskId: step.task_id,
+        });
+        const summary = `Created ${made.assets.length} image(s) in your Media Library.\nPrompt used: ${made.prompt}`;
+        await supabase
+          .from("task_steps")
+          .update({
+            status: "done",
+            result: summary,
+            screenshot_url: made.assets[0]?.url ?? null,
+            logs: `tool: image (${made.provider})`,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", step.id);
+        return { status: "done", result: summary };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Image generation failed.";
+        await supabase
+          .from("task_steps")
+          .update({ status: "failed", logs: message, updated_at: new Date().toISOString() })
+          .eq("id", step.id);
+        throw error;
+      }
     }
 
     // Instagram steps: build a draft post and hand it to you for approval.

@@ -28,13 +28,14 @@ export const Route = createFileRoute("/api/public/extension/result")({
 
         const { data: command } = await supabaseAdmin
           .from("browser_commands")
-          .select("id,task_id,action")
+          .select("id,task_id,action,status")
           .eq("id", parsed.data.command_id)
           .eq("device_id", device.id)
           .maybeSingle();
         if (!command) return json({ error: "not_found" }, 404);
+        if (command.status !== "running") return json({ ok: true, ignored: true });
 
-        await supabaseAdmin
+        const { data: updated } = await supabaseAdmin
           .from("browser_commands")
           .update({
             status: parsed.data.status,
@@ -42,7 +43,11 @@ export const Route = createFileRoute("/api/public/extension/result")({
             error: parsed.data.error ?? null,
             finished_at: new Date().toISOString(),
           })
-          .eq("id", command.id);
+          .eq("id", command.id)
+          .eq("status", "running")
+          .select("id")
+          .maybeSingle();
+        if (!updated) return json({ ok: true, ignored: true });
 
         // Action log only — never the typed values.
         await supabaseAdmin.from("agent_logs").insert({

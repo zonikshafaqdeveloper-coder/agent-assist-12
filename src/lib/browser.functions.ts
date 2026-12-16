@@ -399,6 +399,13 @@ export async function runVisionLoop(args: {
         outcome.error ? ` (${outcome.error.slice(0, 200)})` : ""
       }${keyFacts(outcome.result)}`,
     );
+    if (irreversibleAction && outcome.status !== "done") {
+      lines.push(
+        "The publish/send result is uncertain. I stopped without retrying it; check the site before asking the agent to try again, to avoid a duplicate.",
+      );
+      await finalScreenshot(supabase, userId, device.id, args);
+      return { status: "failed", transcript: lines.join("\n") };
+    }
     let baseObservation =
       outcome.status === "done"
         ? `${decision.action} succeeded.\n${resultText}`
