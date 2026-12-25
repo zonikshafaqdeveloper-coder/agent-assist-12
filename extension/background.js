@@ -1091,18 +1091,9 @@ async function ensureDebugger(tabId) {
       await chrome.debugger.attach({ tabId }, "1.3");
     } catch (error) {
       const msg = String(error?.message ?? error);
-      if (/another debugger is already attached/i.test(msg)) {
-        // A stale attachment from this add-on (e.g. after a worker restart): drop and retry once.
-        await chrome.debugger.detach({ tabId }).catch(() => {});
-        await new Promise((r) => setTimeout(r, 300));
-        try {
-          await chrome.debugger.attach({ tabId }, "1.3");
-        } catch (again) {
-          throw new Error(
-            "Chrome DevTools or another extension is controlling this tab. Close DevTools on that tab and try again.",
-          );
-        }
-      } else if (!/already attached/i.test(msg)) throw error;
+      // The service worker may have restarted while this extension still owns
+      // Chrome's debugger connection; reuse that connection instead of detaching it.
+      if (!/already attached|another debugger is already attached/i.test(msg)) throw error;
     }
     state.attachedTabs = [...new Set([...state.attachedTabs, tabId])];
   }
@@ -1124,7 +1115,15 @@ async function cdp(tabId, method, params) {
     // The page navigated or the debugger was dropped: re-attach once.
     state.attachedTabs = state.attachedTabs.filter((id) => id !== tabId);
     await ensureDebugger(tabId);
-    return chrome.debugger.sendCommand({ tabId }, method, params);
+    try {
+      return await chrome.debugger.sendCommand({ tabId }, method, params);
+    } catch (retryError) {
+      const message = String(retryError?.message ?? retryError);
+      if (/not attached|another debugger is already attached/i.test(message)) {
+        throw new Error("Another browser debugger controls this tab. Close Chrome DevTools on this tab and retry.");
+      }
+      throw retryError;
+    }
   }
 }
 

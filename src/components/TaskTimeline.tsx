@@ -118,10 +118,25 @@ export function TaskTimeline({ taskId, autoStart }: { taskId: string; autoStart?
   }, [autoStart, data]);
 
   async function setTaskStatus(status: string) {
-    const { error } = await supabase.from("tasks").update({ status }).eq("id", taskId);
+    const allowedFrom =
+      status === "completed"
+        ? ["running"]
+        : status === "failed"
+          ? ["running", "planned"]
+          : status === "running"
+            ? ["planned", "paused", "failed", "running"]
+            : ["planned", "running", "paused"];
+    const { data: updated, error } = await supabase
+      .from("tasks")
+      .update({ status })
+      .eq("id", taskId)
+      .in("status", allowedFrom)
+      .select("id")
+      .maybeSingle();
     if (error) throw new Error(error.message);
     queryClient.invalidateQueries({ queryKey: ["task", taskId] });
     queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    return Boolean(updated);
   }
 
   async function getFreshState() {
@@ -196,6 +211,11 @@ export function TaskTimeline({ taskId, autoStart }: { taskId: string; autoStart?
           return;
         }
         if (status !== "done") {
+          const current = await getFreshState();
+          if (current.task.status === "paused" || current.task.status === "stopped") {
+            toast.info(current.task.status === "paused" ? "Task paused." : "Task stopped.");
+            return;
+          }
           await setTaskStatus("failed");
           return;
         }

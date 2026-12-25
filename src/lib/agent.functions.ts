@@ -258,12 +258,23 @@ export const executeStep = createServerFn({ method: "POST" })
       }
 
       if (loop.status !== "awaiting_approval") {
+        const { data: latestTask } = await supabase
+          .from("tasks")
+          .select("status")
+          .eq("id", step.task_id)
+          .maybeSingle();
         await supabase
           .from("task_steps")
           .update({
-            status: loop.status,
+            status:
+              (latestTask?.status === "paused" || latestTask?.status === "stopped") && loop.status === "failed"
+                ? "pending"
+                : loop.status,
             result: loop.transcript,
-            logs: "tool: browser",
+            logs:
+              latestTask?.status === "paused" || latestTask?.status === "stopped"
+                ? `browser: task ${latestTask.status} by user`
+                : "tool: browser",
             updated_at: new Date().toISOString(),
           })
           .eq("id", step.id);

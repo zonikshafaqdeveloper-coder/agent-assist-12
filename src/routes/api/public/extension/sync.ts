@@ -30,7 +30,7 @@ export const Route = createFileRoute("/api/public/extension/sync")({
             .eq("device_id", device.id)
             .eq("status", "pending")
             .order("created_at")
-            .limit(5),
+            .limit(1),
         ]);
 
         const killSwitch = Boolean(settings?.kill_switch);
